@@ -1,0 +1,170 @@
+import Foundation
+
+// Wire format between the app/CLI and the root helper.
+//
+// Transport: AF_UNIX stream socket at `CGConstants.socketPath`.
+// One request per connection: the client connects, writes ONE JSON object followed by "\n",
+// the server replies with ONE JSON object followed by "\n" and closes the connection.
+// Encoding: `IPCCodec.encoder` / `IPCCodec.decoder` (dates as seconds since 1970).
+// Max message size: `IPCCodec.maxMessageBytes`.
+//
+// Security: the helper only exposes whitelisted, validated, high-level operations (no raw
+// SMC writes, no file paths, no shell commands). Mutating requests are only accepted from
+// root or members of the `admin` group (checked with getpeereid).
+
+/// Commands that change runtime behaviour.
+public enum HelperCommand: String, Codable, CaseIterable, Sendable {
+    case startTopUp
+    case stopTopUp
+    case startDischarge
+    case stopDischarge
+    case startCalibration
+    case cancelCalibration
+    case enableControl
+    case disableControl
+    /// `value` = charge limit percent.
+    case setLimit
+    /// `value` = minutes (1...1440).
+    case pauseCharging
+    case resumeCharging
+    /// Re-apply hardware state right now (e.g. after wake).
+    case reapply
+}
+
+public struct HelperRequest: Codable, Sendable {
+    public enum Kind: String, Codable, Sendable {
+        case ping          // -> ok + status
+        case getStatus     // -> status
+        case setConfig     // config -> status
+        case command       // command (+ value) -> status
+        case getHistory    // historyHours -> history
+        case resetDefaults // restore default config & release hardware -> status
+    }
+
+    public var kind: Kind
+    public var protocolVersion: Int
+    public var config: ChargeConfig?
+    public var command: HelperCommand?
+    public var value: Int?
+    public var historyHours: Int?
+
+    public init(kind: Kind, config: ChargeConfig? = nil, command: HelperCommand? = nil, value: Int? = nil,
+                historyHours: Int? = nil) {
+        self.kind = kind
+        self.protocolVersion = CGConstants.protocolVersion
+        self.config = config
+        self.command = command
+        self.value = value
+        self.historyHours = historyHours
+    }
+
+    public static let ping = HelperRequest(kind: .ping)
+    public static let status = HelperRequest(kind: .getStatus)
+    public static func set(_ config: ChargeConfig) -> HelperRequest { HelperRequest(kind: .setConfig, config: config) }
+    public static func run(_ command: HelperCommand, value: Int? = nil) -> HelperRequest {
+        HelperRequest(kind: .command, command: command, value: value)
+    }
+    public static func history(hours: Int) -> HelperRequest { HelperRequest(kind: .getHistory, historyHours: hours) }
+}
+
+public struct HelperResponse: Codable, Sendable {
+    public var ok: Bool
+    public var error: String?
+    public var status: HelperStatus?
+    public var history: [HistorySample]?
+
+    public init(ok: Bool, error: String? = nil, status: HelperStatus? = nil, history: [HistorySample]? = nil) {
+        self.ok = ok
+        self.error = error
+        self.status = status
+        self.history = history
+    }
+
+    public static func failure(_ message: String) -> HelperResponse { HelperResponse(ok: false, error: message) }
+}
+
+/// Everything the UI needs to know about the helper's view of the world.
+public struct HelperStatus: Codable, Equatable, Sendable {
+    public var helperVersion: String
+    public var protocolVersion: Int
+    /// Dry-run: decisions are computed and logged but never written to the SMC.
+    public var dryRun: Bool
+    public var capabilities: HardwareCapabilities
+    public var config: ChargeConfig
+    public var state: ControllerState
+    public var mode: ControlMode
+    /// Human-readable one-liner, e.g. "Charge limit reached (80%)".
+    public var statusMessage: String
+    /// Hardware state as last applied.
+    public var chargingEnabled: Bool
+    public var adapterEnabled: Bool
+    public var led: LEDColor
+    /// The helper currently holds a power assertion preventing idle sleep.
+    public var sleepPrevented: Bool
+    public var lowPowerModeEnabled: Bool?
+    public var reading: BatteryReading?
+    public var lastError: String?
+    public var startedAt: Date
+    public var updatedAt: Date
+
+    public init(helperVersion: String = CGConstants.helperVersion, protocolVersion: Int = CGConstants.protocolVersion,
+                dryRun: Bool = false, capabilities: HardwareCapabilities = HardwareCapabilities(),
+                config: ChargeConfig = ChargeConfig(), state: ControllerState = ControllerState(),
+                mode: ControlMode = .disabled, statusMessage: String = "", chargingEnabled: Bool = true,
+                adapterEnabled: Bool = true, led: LEDColor = .system, sleepPrevented: Bool = false,
+                lowPowerModeEnabled: Bool? = nil, reading: BatteryReading? = nil, lastError: String? = nil,
+                startedAt: Date = Date(), updatedAt: Date = Date()) {
+        self.helperVersion = helperVersion
+        self.protocolVersion = protocolVersion
+        self.dryRun = dryRun
+        self.capabilities = capabilities
+        self.config = config
+        self.state = state
+        self.mode = mode
+        self.statusMessage = statusMessage
+        self.chargingEnabled = chargingEnabled
+        self.adapterEnabled = adapterEnabled
+        self.led = led
+        self.sleepPrevented = sleepPrevented
+        self.lowPowerModeEnabled = lowPowerModeEnabled
+        self.reading = reading
+        self.lastError = lastError
+        self.startedAt = startedAt
+        self.updatedAt = updatedAt
+    }
+
+    public static func preview(mode: ControlMode = .limitReached, limit: Int = 80) -> HelperStatus {
+        var cfg = ChargeConfig()
+        cfg.chargeLimit = limit
+        return HelperStatus(dryRun: false,
+                            capabilities: HardwareCapabilities(chargingScheme: .chte, adapterScheme: .chie,
+                                                               hasMagSafeLED: true, isAppleSilicon: true,
+                                                               canWrite: true, modelIdentifier: "Mac17,2"),
+                            config: cfg, mode: mode, statusMessage: "Charge limit reached (\(limit)%)",
+                            chargingEnabled: mode == .charging, adapterEnabled: mode != .discharging,
+                            led: .system, reading: BatterySnapshot.preview(percent: limit).reading)
+    }
+}
+
+public enum IPCCodec {
+    public static let maxMessageBytes = 8 * 1024 * 1024
+
+    public static var encoder: JSONEncoder {
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .secondsSince1970
+        return e
+    }
+
+    public static var decoder: JSONDecoder {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .secondsSince1970
+        return d
+    }
+
+    /// Encodes a value as one line (JSON + "\n").
+    public static func line<T: Encodable>(_ value: T) throws -> Data {
+        var data = try encoder.encode(value)
+        data.append(0x0A)
+        return data
+    }
+}

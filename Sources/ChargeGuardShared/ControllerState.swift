@@ -1,0 +1,132 @@
+import Foundation
+
+/// Steps of the battery calibration routine.
+public enum CalibrationStep: String, Codable, CaseIterable, Sendable {
+    case chargeToFull        // 1. charge to 100%
+    case dischargeToLow      // 2. discharge to 10%
+    case rechargeToFull      // 3. charge to 100% again
+    case holdAtFull          // 4. hold at 100% for one hour
+    case dischargeToLimit    // 5. discharge to the charge limit
+
+    public var index: Int { CalibrationStep.allCases.firstIndex(of: self)! + 1 }
+
+    public var title: String {
+        switch self {
+        case .chargeToFull: return "Charge to 100%"
+        case .dischargeToLow: return "Discharge to \(CGConstants.calibrationLowPercent)%"
+        case .rechargeToFull: return "Charge to 100%"
+        case .holdAtFull: return "Hold for 1h"
+        case .dischargeToLimit: return "Discharge to limit"
+        }
+    }
+
+    public var next: CalibrationStep? {
+        let all = CalibrationStep.allCases
+        let i = all.firstIndex(of: self)!
+        return i + 1 < all.count ? all[i + 1] : nil
+    }
+}
+
+public struct CalibrationState: Codable, Equatable, Sendable {
+    public var step: CalibrationStep
+    public var startedAt: Date
+    public var stepStartedAt: Date
+    /// When step 4 (hold) actually began counting (battery reached full).
+    public var holdStartedAt: Date?
+
+    public init(step: CalibrationStep = .chargeToFull, startedAt: Date, stepStartedAt: Date, holdStartedAt: Date? = nil) {
+        self.step = step
+        self.startedAt = startedAt
+        self.stepStartedAt = stepStartedAt
+        self.holdStartedAt = holdStartedAt
+    }
+}
+
+/// High-level mode, for display and decision logging.
+public enum ControlMode: String, Codable, CaseIterable, Sendable {
+    case disabled         // master switch off: macOS default charging
+    case unsupported      // hardware keys not found
+    case onBattery        // adapter not connected
+    case charging         // charging toward the limit
+    case limitReached     // holding at the limit, charging inhibited
+    case sailing          // within sailing band, charging inhibited until lower bound
+    case heatProtection   // charging inhibited because the battery is hot
+    case paused           // charging paused by the user / schedule
+    case discharging      // forced discharge (adapter disabled)
+    case topUp            // charging to 100% once
+    case calibrating      // calibration routine active
+    case full             // limit is 100% and battery is full
+
+    public var title: String {
+        switch self {
+        case .disabled: return "Charge control off"
+        case .unsupported: return "Unsupported hardware"
+        case .onBattery: return "On battery"
+        case .charging: return "Charging"
+        case .limitReached: return "Limit reached"
+        case .sailing: return "Sailing"
+        case .heatProtection: return "Heat protection"
+        case .paused: return "Charging paused"
+        case .discharging: return "Discharging"
+        case .topUp: return "Topping up"
+        case .calibrating: return "Calibrating"
+        case .full: return "Fully charged"
+        }
+    }
+}
+
+/// Runtime state of the charge controller. Persisted by the helper (state.json) so that
+/// Top Up / Discharge / Calibration survive a helper restart or reboot.
+public struct ControllerState: Codable, Equatable, Sendable {
+    public var topUpActive: Bool = false
+    public var dischargeActive: Bool = false
+    /// True when the current discharge was started by `automaticDischarge`.
+    public var dischargeIsAutomatic: Bool = false
+    public var calibration: CalibrationState? = nil
+    public var lastCalibrationDate: Date? = nil
+    /// Sailing: true while charging is held off inside the sailing band.
+    public var sailingHold: Bool = false
+    /// Heat protection: true while charging is held off because of temperature.
+    public var heatHold: Bool = false
+    /// Charging paused by user/schedule until this date (nil = not paused).
+    public var pauseChargingUntil: Date? = nil
+    /// Last values applied to the hardware (nil = unknown / never applied).
+    public var appliedChargingEnabled: Bool? = nil
+    public var appliedAdapterEnabled: Bool? = nil
+    public var appliedLED: LEDColor? = nil
+    /// When charging was last toggled (for debouncing).
+    public var lastChargingToggleAt: Date? = nil
+    /// Whether the adapter was connected at the last evaluation (to detect unplug events).
+    public var wasPluggedIn: Bool = false
+    /// Last time each schedule entry fired (keyed by entry id string).
+    public var lastScheduleFire: [String: Date] = [:]
+    /// Whether the controller asked Low Power Mode on/off last time (nil = never touched).
+    public var appliedLowPowerMode: Bool? = nil
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case topUpActive, dischargeActive, dischargeIsAutomatic, calibration, lastCalibrationDate
+        case sailingHold, heatHold, pauseChargingUntil, appliedChargingEnabled, appliedAdapterEnabled
+        case appliedLED, lastChargingToggleAt, wasPluggedIn, lastScheduleFire, appliedLowPowerMode
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        topUpActive = try c.decodeIfPresent(Bool.self, forKey: .topUpActive) ?? false
+        dischargeActive = try c.decodeIfPresent(Bool.self, forKey: .dischargeActive) ?? false
+        dischargeIsAutomatic = try c.decodeIfPresent(Bool.self, forKey: .dischargeIsAutomatic) ?? false
+        calibration = try? c.decodeIfPresent(CalibrationState.self, forKey: .calibration)
+        lastCalibrationDate = try c.decodeIfPresent(Date.self, forKey: .lastCalibrationDate)
+        sailingHold = try c.decodeIfPresent(Bool.self, forKey: .sailingHold) ?? false
+        heatHold = try c.decodeIfPresent(Bool.self, forKey: .heatHold) ?? false
+        pauseChargingUntil = try c.decodeIfPresent(Date.self, forKey: .pauseChargingUntil)
+        appliedChargingEnabled = try c.decodeIfPresent(Bool.self, forKey: .appliedChargingEnabled)
+        appliedAdapterEnabled = try c.decodeIfPresent(Bool.self, forKey: .appliedAdapterEnabled)
+        appliedLED = try? c.decodeIfPresent(LEDColor.self, forKey: .appliedLED)
+        lastChargingToggleAt = try c.decodeIfPresent(Date.self, forKey: .lastChargingToggleAt)
+        wasPluggedIn = try c.decodeIfPresent(Bool.self, forKey: .wasPluggedIn) ?? false
+        lastScheduleFire = (try? c.decodeIfPresent([String: Date].self, forKey: .lastScheduleFire)) ?? [:]
+        appliedLowPowerMode = try c.decodeIfPresent(Bool.self, forKey: .appliedLowPowerMode)
+    }
+}
