@@ -1,0 +1,64 @@
+import Foundation
+import ChargeGuardShared
+
+/// The priority chain of `ChargeController.evaluate` (first matching rule wins):
+///
+///  1. charge control off      → macOS defaults
+///  2. unsupported hardware    → everything enabled
+///  3. calibration             → per-step behaviour
+///  4. Top Up                  → charge to 100% until unplugged (heat protection still applies)
+///  5. discharge               → adapter off until the target, then fall through
+///  6. pause                   → charging off until the pause ends
+///  7. on battery              → nothing to inhibit
+///  8. heat protection         → charging off while hot (with hysteresis)
+///  9. limit / sailing / automatic discharge / debounce
+/// 10. limit 100%              → plain charging
+enum DecisionEngine {
+    static func decide(_ ctx: EvaluationContext, state: inout ControllerState,
+                       events: inout [ControlEvent]) -> Outcome {
+        Housekeeping.run(ctx, state: &state, events: &events)
+
+        // 1. Activity flags (Top Up, discharge, calibration) survive here on purpose; only the
+        //    `disableControl` command clears them. The adapter is enabled either way.
+        guard ctx.config.controlEnabled else {
+            return Outcome(chargingEnabled: true, mode: .disabled, message: StatusText.controlOff,
+                           led: .systemControlled)
+        }
+
+        // 2.
+        guard ctx.capabilities.supportsChargeLimit else {
+            return Outcome(chargingEnabled: true, mode: .unsupported, message: StatusText.unsupported,
+                           led: .systemControlled)
+        }
+
+        // 3.
+        if let outcome = CalibrationRule.evaluate(ctx, state: &state, events: &events) { return outcome }
+
+        // 4.
+        if state.topUpActive { return TopUpRule.evaluate(ctx, state: &state, events: &events) }
+
+        // 5.
+        if let outcome = DischargeRule.evaluate(ctx, state: &state, events: &events) { return outcome }
+
+        // 6. (Expired pauses were already cleared by the housekeeping.)
+        if let until = state.pauseChargingUntil {
+            return Outcome(chargingEnabled: false, mode: .paused,
+                           message: StatusText.paused(until: until, now: ctx.now), led: .holding)
+        }
+
+        // 7.
+        guard ctx.pluggedIn else {
+            if ctx.percent < ctx.config.sailingLowerBound { state.sailingHold = false }
+            return Outcome(chargingEnabled: true, mode: .onBattery, message: StatusText.onBattery, led: .holding)
+        }
+
+        // 8.
+        if HeatRule.holdsCharging(ctx, state: &state, events: &events) {
+            return Outcome(chargingEnabled: false, mode: .heatProtection,
+                           message: StatusText.batteryHot(ctx.reading.temperatureC), led: .holding)
+        }
+
+        // 9. / 10.
+        return LimitRule.evaluate(ctx, state: &state, events: &events)
+    }
+}
