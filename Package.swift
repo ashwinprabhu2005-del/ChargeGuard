@@ -61,6 +61,9 @@ let package = Package(
         .testTarget(name: "BatteryKitTests", dependencies: ["BatteryKit"]),
         .testTarget(name: "ChargeCoreTests", dependencies: ["ChargeCore", "ChargeGuardShared"]),
         .testTarget(name: "HelperKitTests", dependencies: ["HelperKit"]),
+        // CLI logic (restore-defaults) plus the install/uninstall scripts and the LaunchDaemon
+        // plist, run against a fake root with stub launchctl/codesign (never the real system).
+        .testTarget(name: "PackagingTests", dependencies: ["ChargeGuardCLI", "SMCKit", "ChargeGuardShared"]),
     ],
     swiftLanguageModes: [.v5]
 )

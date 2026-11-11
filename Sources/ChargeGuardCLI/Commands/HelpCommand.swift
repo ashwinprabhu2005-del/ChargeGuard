@@ -54,7 +54,8 @@ enum HelpCommand {
             "",
             Output.bold("Notes"),
             "  Commands that change settings need the ChargeGuard helper (install it from the app)",
-            "  and an administrator account. battery, smc, version and help work without it.",
+            "  and an administrator account. battery, smc, version and help work without it, and",
+            "  so does restore-defaults (a root-only recovery command for when the helper is stopped).",
             "  CHARGEGUARD_SOCKET overrides the helper socket (default \(CGConstants.defaultSocketPath)).",
         ]
         Output.line(lines.joined(separator: "\n"))

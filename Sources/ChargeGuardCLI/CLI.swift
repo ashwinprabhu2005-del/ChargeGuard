@@ -49,6 +49,7 @@ enum CLI {
         ScheduleCommand.command,
         SMCCommand.command,
     ] + ControlCommands.all + SettingCommands.all + [
+        RestoreDefaultsCommand.command,
         VersionCommand.command,
         HelpCommand.command,
     ]

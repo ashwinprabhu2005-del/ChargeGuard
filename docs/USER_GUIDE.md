@@ -64,13 +64,21 @@ has.
 What the installer does (the script is `Contents/Resources/install-helper.sh` inside the app):
 
 - verifies that the bundle contains the ChargeGuard helper and CLI, signed with the expected
-  identifiers, and that the LaunchDaemon file starts exactly that helper;
-- stops an older helper if one is running;
-- copies the helper to `/Library/PrivilegedHelperTools/com.chargeguard.helper`, the CLI to
-  `/usr/local/bin/chargeguard` (unless another program already uses that name) and the
-  LaunchDaemon to `/Library/LaunchDaemons/com.chargeguard.helper.plist`;
-- creates `/Library/Application Support/ChargeGuard` and `/Library/Logs/ChargeGuard`;
-- starts the helper with `launchctl` and waits until it answers.
+  identifiers;
+- stops an older helper if one is running, and waits until launchd has unloaded it (up to 40
+  seconds; nothing is changed if it does not stop);
+- resets the charging controls to the macOS defaults (`chargeguard restore-defaults`), which
+  clears anything a crashed helper left behind;
+- copies the helper to `/Library/PrivilegedHelperTools/com.chargeguard.helper` and the CLI to
+  `/usr/local/bin/chargeguard` (unless another program already uses that name). It writes the
+  LaunchDaemon `/Library/LaunchDaemons/com.chargeguard.helper.plist` itself, with fixed content,
+  rather than copying a file from the bundle;
+- creates `/Library/Application Support/ChargeGuard` and `/Library/Logs/ChargeGuard`, and moves
+  a helper log larger than 5 MB aside to `helper.log.1`;
+- starts the helper with `launchctl` and waits until it answers a status request.
+
+If a step fails after the old helper was stopped, the installer starts the installed helper
+again. If that is not possible, it leaves the charging controls at the macOS defaults.
 
 After updating ChargeGuard, the app notices when the running helper is older than the one it
 contains and offers to update it (the same steps as above).
@@ -247,6 +255,7 @@ details on one command.
 | `chargeguard schedule list` | Scheduled automations. |
 | `chargeguard smc [KEY ...]` | Read-only dump of the charging-related SMC keys (`CHTE CH0B CH0C CHIE CH0I ACLC BRSC TB0T B0AC B0AV`), raw and decoded. Name other four-character keys to read those instead. |
 | `chargeguard version` | CLI and helper versions. |
+| `chargeguard restore-defaults [--check]` | Recovery: set charging, the adapter input and the MagSafe LED back to the macOS defaults and read them back. It needs root (`sudo`), works without the helper and refuses while the helper is running. `--check` only reads. See [Uninstalling](#10-uninstalling). |
 
 ### Charging
 
@@ -308,8 +317,12 @@ chargeguard status --json | jq '.mode, .config.chargeLimit'
 | 1 | Unexpected error |
 | 2 | Invalid command or argument |
 | 3 | Helper not installed, not running or not responding |
-| 4 | The helper refused the request (for example: not an administrator, hardware without discharge support, battery already below the discharge target) |
-| 5 | The SMC could not be opened (`smc` only) |
+| 4 | The helper refused the request (for example: not an administrator, hardware without discharge support, battery already below the discharge target). `restore-defaults`: the helper is running, or root is needed |
+| 5 | The SMC could not be opened (`smc`, `restore-defaults`) |
+
+`restore-defaults` exits with 0 when charging and the adapter input are at the macOS defaults (a
+MagSafe LED that cannot be reset is only a warning), and with 1 when they are not or a write
+failed.
 
 ### Environment
 
@@ -362,12 +375,20 @@ cancelled, and when the helper stops.
 
 **Restore on exit.** When the helper is stopped — uninstall, update, shutdown, or
 `launchctl bootout` — it first restores the macOS defaults: charging enabled, adapter enabled,
-LED under system control, sleep assertions released.
+LED under system control, sleep assertions released. launchd waits up to 30 seconds for this
+(`ExitTimeOut`) before it kills the helper.
+
+**Checked uninstall.** The uninstaller does not rely on the helper's own restore, which a
+crash, a hang or a forced kill would skip. Once the helper has stopped, it runs
+`chargeguard restore-defaults` as root. That command writes the default value of every
+charging control present (`CHIE`/`CH0I`, `CHTE`/`CH0B`/`CH0C`, `ACLC`) and reads each one back.
+The uninstaller removes nothing unless charging and the adapter input read back as enabled.
 
 **Validated installation.** The installer only accepts a `.app` bundle whose helper and CLI
-carry the expected code-signing identifiers and whose LaunchDaemon file starts exactly
-`/Library/PrivilegedHelperTools/com.chargeguard.helper`. It works on root-owned copies so the
-files cannot be swapped during installation.
+carry the expected code-signing identifiers. The helper and CLI are signed with the hardened
+runtime. The installer writes the LaunchDaemon definition itself, so a modified bundle cannot
+change what launchd runs as root. It works on root-owned copies so the files cannot be swapped
+during installation.
 
 **Dry run.** `chargeguard-helper --dry-run` computes and logs every decision against the real
 battery and sensors without writing anything, which is how development and testing are done.
@@ -384,11 +405,23 @@ sudo /Applications/ChargeGuard.app/Contents/Resources/uninstall-helper.sh       
 sudo /Applications/ChargeGuard.app/Contents/Resources/uninstall-helper.sh --purge   # remove them too
 ```
 
-The uninstaller stops the helper (which restores default charging as it exits), then removes
-the helper, its LaunchDaemon file, the socket, and `/usr/local/bin/chargeguard` (only if it is
-ChargeGuard's). `--purge` also deletes `/Library/Application Support/ChargeGuard` and
-`/Library/Logs/ChargeGuard`. If Launch at Login was on, turn it off in the app first, or remove
-ChargeGuard under System Settings › General › Login Items.
+The uninstaller:
+
+1. stops the helper and waits until launchd has unloaded it (the helper restores default
+   charging as it exits);
+2. runs `chargeguard restore-defaults` (the CLI inside the app, or `/usr/local/bin/chargeguard`).
+   This sets charging, the adapter input and the MagSafe LED back to the macOS defaults and
+   reads them back. It works even if the helper had crashed or was not running;
+3. removes the helper, its LaunchDaemon file, the socket, and `/usr/local/bin/chargeguard` (only
+   if it is ChargeGuard's). `--purge` also deletes `/Library/Application Support/ChargeGuard`
+   and `/Library/Logs/ChargeGuard`.
+
+If step 2 cannot confirm the defaults, the uninstaller removes nothing, starts the helper again
+if it was running, and exits with an error. Restart the Mac and run it again. To remove the
+helper anyway, add `--force`, and restart the Mac afterwards if the battery does not charge.
+
+If Launch at Login was on, turn it off in the app first, or remove ChargeGuard under System
+Settings › General › Login Items.
 
 ## 11. Troubleshooting
 
@@ -409,6 +442,11 @@ loaded with `launchctl print system/com.chargeguard.helper`.
 charging may be paused, heat protection may be active, sailing may be letting the battery drift
 down, or a discharge may be running. `chargeguard resume`, `chargeguard stop` or turning charge
 control off and on clears these.
+
+**The battery doesn't charge, or the Mac runs from battery while plugged in, and the helper is
+not running** (it crashed, or its files were deleted by hand). `chargeguard restore-defaults
+--check` shows whether a charging control was left changed. `sudo chargeguard restore-defaults`
+sets them back to the macOS defaults. A restart also resets them.
 
 **Discharge does not start.** The battery must be above the limit (and above 10%), the adapter
 must be connected, and your Mac's firmware must offer an adapter-disable control
@@ -469,12 +507,13 @@ ChargeGuard.app/Contents/
   Resources/chargeguard           CLI (signed as com.chargeguard.cli)
   Resources/install-helper.sh     run as root by the app to install the helper
   Resources/uninstall-helper.sh   run as root by the app to remove it
-  Resources/com.chargeguard.helper.plist
+  Resources/com.chargeguard.helper.plist   LaunchDaemon, for reference (the installer writes the same content itself)
   Resources/AppIcon.icns
   Resources/Metadata.appintents   Shortcuts metadata (when it can be generated)
 ```
 
-The bundle is signed ad hoc (no developer certificate is needed to run it on your own Mac).
+The bundle is signed ad hoc (no developer certificate is needed to run it on your own Mac); the
+helper and CLI also get the hardened runtime.
 `Metadata.appintents` lets Shortcuts list ChargeGuard's actions before the app is first
 launched; generating it needs a full Xcode installation and is skipped with a warning if it
 fails. Use `--skip-intents` to skip it deliberately and `--install-to-applications` to copy

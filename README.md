@@ -104,15 +104,19 @@ The full reference — every feature, CLI command, URL and exit code — is in t
 
 ## How it stays safe
 
-- The app and CLI never touch the hardware. Only the helper, running as root, writes the few
+- The app never touches the hardware. Only the helper, running as root, writes the few
   charging controls ChargeGuard uses (charging on/off, adapter input on/off, MagSafe LED).
+  The one exception is `sudo chargeguard restore-defaults`, a recovery command that can only
+  write the macOS default values. The uninstaller uses it.
 - The helper accepts only a fixed list of high-level requests over a local socket — no raw
   hardware writes, no file paths, no shell commands — and clamps every setting to a safe range.
   Changes are only accepted from administrators.
 - A forced discharge never goes below 10% and is always undone: when the target is reached,
   before sleep, when charge control is turned off, and when the helper stops.
 - Whenever the helper stops — uninstall, update, shutdown — it restores the macOS defaults
-  first: charging enabled, adapter enabled, LED back under system control.
+  first: charging enabled, adapter enabled, LED back under system control. launchd gives it 30
+  seconds for this. The uninstaller does not rely on it: once the helper has stopped, it resets
+  the controls itself and reads them back, and it removes nothing until that succeeds.
 
 ## Uninstall
 
@@ -123,7 +127,9 @@ settings for a later reinstall, leave them; to remove everything, use the purge 
 sudo "/Applications/ChargeGuard.app/Contents/Resources/uninstall-helper.sh" --purge
 ```
 
-Charging returns to normal macOS behaviour as soon as the helper stops.
+Charging returns to normal macOS behaviour as soon as the helper stops. The uninstaller checks
+this before it removes anything. If a helper ever crashed or was removed by hand and the battery
+no longer charges, `sudo chargeguard restore-defaults` resets the controls.
 
 ## Development
 
