@@ -48,10 +48,21 @@ public struct SMCValue: Equatable, Sendable {
         #endif
     }
 
+    /// Keys whose integer payload is big-endian even on Apple Silicon.
+    ///
+    /// `#KEY` (the key count) keeps the legacy Intel byte order: on an M5 / macOS 26 it reads
+    /// `00 00 0a db` = 2779 keys (see docs/smc-keys-M5-macOS26.txt), whereas decoding it
+    /// little-endian would yield ~3.7 billion and make `allKeys()` loop practically forever.
+    static let bigEndianKeys: Set<String> = ["#KEY"]
+
+    private var isLittleEndian: Bool {
+        SMCValue.littleEndian && !SMCValue.bigEndianKeys.contains(info.key)
+    }
+
     private func unsigned(_ count: Int) -> UInt64? {
         guard bytes.count >= count else { return nil }
         var v: UInt64 = 0
-        if SMCValue.littleEndian {
+        if isLittleEndian {
             for i in (0..<count).reversed() { v = (v << 8) | UInt64(bytes[i]) }
         } else {
             for i in 0..<count { v = (v << 8) | UInt64(bytes[i]) }
