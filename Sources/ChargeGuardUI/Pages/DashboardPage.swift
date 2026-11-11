@@ -14,6 +14,9 @@ public struct DashboardPage: View {
                 DashboardHeroCard(model: model)
                 DashboardPowerFlowCard(model: model)
                 DashboardStatGrid(model: model)
+                if DashboardHealthTrendCard.hasData(model.healthHistory) {
+                    DashboardHealthTrendCard(model: model)
+                }
                 DashboardHistoryCard(model: model)
                 CGAdaptiveGrid(minColumnWidth: 330, maxColumns: 2, spacing: 16, balanced: false) {
                     DashboardCellsCard(cellsmV: model.battery.cellVoltagesmV, packVoltage: model.battery.voltageV)
@@ -25,6 +28,7 @@ public struct DashboardPage: View {
                 DashboardHelperCard(model: model)
             }
         }
+        .onAppear { model.loadHealthHistory() }
     }
 }
 

@@ -5,9 +5,12 @@ import ChargeGuardUI
 
 // Renders every page / the popover / menu bar icons offscreen to PNG files using preview
 // models (no helper, no I/O). Usage: ui-snapshots <output-dir> [filter-substring]
+//        ui-snapshots --selftest   (runs the app-side logic checks; exit 1 on failure)
+//        ui-snapshots --sync-e2e <chargeguard-helper>   (see SyncE2E.swift)
 //
 // Output: <dir>/page-<name>-<dark|light>.png, popover-<variant>-<appearance>.png,
-//         menubar-<variant>.png, window-<appearance>.png
+//         menubar-<variant>.png, window-<appearance>.png, window-min-<page>-<appearance>.png,
+//         onboarding-<step>-<appearance>.png
 
 @MainActor
 func render<V: View>(_ view: V, size: NSSize, appearance: NSAppearance.Name, to url: URL) {
@@ -71,6 +74,15 @@ MainActor.assumeIsolated {
     app.setActivationPolicy(.prohibited)
 
     let args = CommandLine.arguments
+    if args.count > 1 && args[1] == "--selftest" {
+        let failures = UISelfTest.run()
+        for f in failures { print("FAIL \(f)") }
+        print(failures.isEmpty ? "selftest: all checks passed" : "selftest: \(failures.count) failure(s)")
+        exit(failures.isEmpty ? 0 : 1)
+    }
+    if args.count > 2 && args[1] == "--sync-e2e" {
+        exit(SyncE2E.run(helperPath: args[2]) ? 0 : 1)
+    }
     let outDir = URL(fileURLWithPath: args.count > 1 ? args[1] : "snapshots")
     let filter = args.count > 2 ? args[2] : nil
     try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
@@ -99,12 +111,62 @@ MainActor.assumeIsolated {
             render(MainWindowView(model: model), size: NSSize(width: 1100, height: 760), appearance: appearance,
                    to: outDir.appendingPathComponent("window-nohelper-\(tag).png"))
         }
+        // The whole dashboard (health trend and history below the fold).
+        if wanted("page-dashboard-tall-\(tag)") {
+            let model = AppModel.preview()
+            render(PageView(page: .dashboard, model: model).environment(\.colorScheme, appearance == .darkAqua ? .dark : .light),
+                   size: NSSize(width: 980, height: 2300), appearance: appearance,
+                   to: outDir.appendingPathComponent("page-dashboard-tall-\(tag).png"))
+        }
+        // Minimum window size (760×560): sidebar fit, wrapping chips.
+        for page in [SidebarPage.dashboard, .chargeControl, .settings] {
+            let name = "window-min-\(page.rawValue)-\(tag)"
+            guard wanted(name) else { continue }
+            let model = AppModel.preview()
+            model.selectedPage = page
+            render(MainWindowView(model: model), size: NSSize(width: 760, height: 560), appearance: appearance,
+                   to: outDir.appendingPathComponent(name + ".png"))
+        }
+        if wanted("window-error-\(tag)") {
+            let model = AppModel.preview()
+            model.lastError = "Battery is already at or below 80%"
+            model.setPreviewErrorIsRefusal(true)
+            render(MainWindowView(model: model), size: NSSize(width: 1100, height: 760), appearance: appearance,
+                   to: outDir.appendingPathComponent("window-error-\(tag).png"))
+        }
+        for step in 0..<5 {
+            let name = "onboarding-\(step)-\(tag)"
+            guard wanted(name) else { continue }
+            let model = AppModel.preview(helper: .notInstalled)
+            model.setPreviewConflict(installed: true, running: false)
+            render(OnboardingView.snapshot(model: model, stepIndex: step), size: NSSize(width: 620, height: 560),
+                   appearance: appearance, to: outDir.appendingPathComponent(name + ".png"))
+        }
         // Popover variants
         let popoverVariants: [(String, AppModel)] = [
             ("limit", AppModel.preview(mode: .limitReached, percent: 80, limit: 80)),
             ("charging", AppModel.preview(mode: .charging, percent: 62, limit: 80)),
             ("discharging", AppModel.preview(mode: .discharging, percent: 91, limit: 80)),
             ("nohelper", AppModel.preview(mode: .onBattery, percent: 45, limit: 45, plugged: false, helper: .notInstalled)),
+            ("topup", AppModel.preview(mode: .topUp, percent: 86, limit: 80)),
+            ("conflict-running", {
+                let m = AppModel.preview(mode: .limitReached, percent: 80, limit: 80)
+                m.setPreviewConflict(installed: true, running: true)
+                return m
+            }()),
+            ("conflict-installed", {
+                let m = AppModel.preview(mode: .charging, percent: 62, limit: 80)
+                m.setPreviewConflict(installed: true, running: false)
+                m.lastError = "Battery is already at or below 80%"
+                m.setPreviewErrorIsRefusal(true)
+                return m
+            }()),
+            ("extras", {
+                let m = AppModel.preview(mode: .charging, percent: 62, limit: 80)
+                m.prefs.popoverShowHealth = true
+                m.prefs.popoverShowAdapter = true
+                return m
+            }()),
         ]
         for (variant, model) in popoverVariants {
             let name = "popover-\(variant)-\(tag)"

@@ -186,21 +186,14 @@ struct HelpFilesCard: View {
 
     private func row(_ file: HelpContent.FileLocation) -> some View {
         let exists = checkExistence ? PBFiles.exists(file.path) : true
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                label(file, exists: exists).frame(width: 180, alignment: .leading)
+        // Always title over path, so every row lines up the same way whatever the path length.
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                label(file, exists: exists)
                 PBCodeText(text: file.path)
-                Spacer(minLength: 8)
-                buttons(file)
             }
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    label(file, exists: exists)
-                    PBCodeText(text: file.path)
-                }
-                Spacer(minLength: 8)
-                buttons(file)
-            }
+            Spacer(minLength: 8)
+            buttons(file)
         }
     }
 

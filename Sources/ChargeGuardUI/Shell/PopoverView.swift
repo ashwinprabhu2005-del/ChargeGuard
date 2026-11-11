@@ -46,15 +46,14 @@ public struct PopoverView: View {
             if prefs.popoverShowDischargeButton {
                 PopoverActionPill(title: "Discharge", activeTitle: "Discharging", symbol: "minus.circle.fill",
                                   tint: .orange, isActive: model.isDischargeActive,
-                                  isEnabled: canAct && (model.capabilities.supportsDischarge || model.isDischargeActive),
+                                  isEnabled: model.isDischargeActive || model.canStartDischarge,
                                   help: dischargeHelp, action: model.toggleDischarge)
             }
             if prefs.popoverShowTopUpButton {
                 PopoverActionPill(title: "Top Up", activeTitle: "Topping Up", symbol: "plus.circle.fill",
-                                  tint: .green, isActive: model.isTopUpActive, isEnabled: canAct,
-                                  help: model.isTopUpActive ? "Stop topping up and return to your limit"
-                                                            : "Charge to 100% once; your limit applies again after you unplug",
-                                  action: model.toggleTopUp)
+                                  tint: .green, isActive: model.isTopUpActive,
+                                  isEnabled: model.isTopUpActive || (canAct && !model.isCalibrationActive),
+                                  help: topUpHelp, action: model.toggleTopUp)
             }
             PopoverIconButton(symbol: "square.grid.2x2", help: "Open ChargeGuard") {
                 model.openMainWindow(.dashboard)
@@ -64,8 +63,14 @@ public struct PopoverView: View {
 
     private var dischargeHelp: String {
         if model.isDischargeActive { return "Stop discharging and use the adapter again" }
-        if !model.capabilities.supportsDischarge { return "This Mac doesn't support forced discharge" }
+        if let reason = model.dischargeUnavailableReason { return reason }
         return "Run from the battery down to \(model.dischargeTarget)% while plugged in"
+    }
+
+    private var topUpHelp: String {
+        if model.isTopUpActive { return "Stop topping up and return to your limit" }
+        if model.isCalibrationActive { return "Not available while calibration runs" }
+        return "Charge to 100% once; your limit applies again after you unplug"
     }
 
     // MARK: Limit slider
@@ -99,8 +104,15 @@ public struct PopoverView: View {
         if draftLimit != nil { return "Release to set the limit to \(shownLimit)%" }
         if !controlOn { return "Charge control is off — macOS charges normally" }
         if !model.isHelperReady { return "Your limit takes effect once the helper is running" }
-        if model.config.chargeLimit >= 100 { return "No limit — the battery charges to 100%" }
-        return "Charging stops at \(model.config.chargeLimit)%"
+        let limit = model.config.chargeLimit
+        if model.isCalibrationActive { return "Calibrating — your \(limit)% limit returns when it finishes" }
+        if model.isTopUpActive {
+            return limit >= 100 ? "Topping up to 100%" : "Top Up: charging to 100% — your \(limit)% limit returns after you unplug"
+        }
+        if model.isDischargeActive { return "Discharging to \(model.dischargeTarget)%, then holding there" }
+        if model.isChargingPaused { return "Charging paused — your \(limit)% limit applies when it resumes" }
+        if limit >= 100 { return "No limit — the battery charges to 100%" }
+        return "Charging stops at \(limit)%"
     }
 
     /// While dragging only the draft moves; the limit is committed on release. Keyboard
@@ -195,8 +207,8 @@ public struct PopoverView: View {
             PopoverMetric(symbol: batterySymbol, value: "\(model.displayPercent)%",
                           caption: prefs.showHardwarePercentage ? "Hardware" : "Battery",
                           tint: CGTheme.color(for: model.mode))
-            PopoverMetric(symbol: "clock", value: ShellFormat.remainingMinutes(battery).map(ShellFormat.duration) ?? "—",
-                          caption: ShellFormat.timeCaption(battery))
+            PopoverMetric(symbol: "clock", value: ShellFormat.remainingMinutes(model).map(ShellFormat.duration) ?? "—",
+                          caption: ShellFormat.timeCaption(model))
             PopoverMetric(symbol: battery.batteryPowerW >= 0 ? "arrow.down.to.line" : "arrow.up.to.line",
                           value: ShellFormat.signedWatts(battery.batteryPowerW),
                           caption: battery.batteryPowerW >= 0.05 ? "Charging" : (battery.batteryPowerW <= -0.05 ? "Draining" : "Idle"))
@@ -204,7 +216,8 @@ public struct PopoverView: View {
                 PopoverMetric(symbol: "thermometer.medium", value: ShellFormat.temperature(battery.temperatureC),
                               caption: "Temp", tint: battery.temperatureC >= model.config.maxTemperatureC ? .red : .secondary)
             }
-            if battery.externalConnected || battery.adapterPhysicallyConnected {
+            // The compact adapter figure only when the dedicated Power Adapter row is off.
+            if !prefs.popoverShowAdapter && (battery.externalConnected || battery.adapterPhysicallyConnected) {
                 PopoverMetric(symbol: "powerplug", value: battery.adapterPowerInW.map(ShellFormat.watts) ?? "—",
                               caption: "Adapter")
             }
@@ -237,7 +250,9 @@ public struct PopoverView: View {
 
     private var healthSummary: String {
         var parts: [String] = []
-        if battery.healthPercent > 0 { parts.append(String(format: "%.0f%%", min(battery.healthPercent, 100))) }
+        // Same format as the dashboard's Health tile (one decimal, not clamped: a new battery
+        // can hold slightly more than its design capacity).
+        if battery.healthPercent > 0 { parts.append(String(format: "%.1f%%", battery.healthPercent)) }
         if let condition = battery.healthCondition, !condition.isEmpty { parts.append(condition) }
         parts.append("\(battery.cycleCount) cycles")
         if battery.maxCapacitymAh > 0 { parts.append("\(battery.maxCapacitymAh) mAh") }
@@ -255,6 +270,7 @@ public struct PopoverView: View {
             Spacer()
             Text(adapterDetail)
                 .font(.system(size: 12))
+                .lineLimit(1)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
         }
@@ -270,6 +286,7 @@ public struct PopoverView: View {
     private var adapterDetail: String {
         guard let a = battery.adapter, battery.externalConnected || battery.adapterPhysicallyConnected else { return "" }
         var parts: [String] = []
+        if let w = battery.adapterPowerInW, w.isFinite, w > 0 { parts.append("using " + ShellFormat.watts(w)) }
         if let v = a.voltageV { parts.append(String(format: "%.0f V", v)) }
         if let c = a.currentA { parts.append(String(format: "%.1f A", c)) }
         if parts.isEmpty, let w = a.watts { parts.append("\(w) W") }
@@ -312,6 +329,12 @@ public struct PopoverView: View {
 
     // MARK: Footer
 
+    private var controlHelp: String {
+        if !controlOn { return "macOS charges normally. Turn on to enforce your limit." }
+        if !model.isHelperReady { return "Switched on, but not active until the helper is installed and running." }
+        return "ChargeGuard manages charging. Turn off to let macOS charge normally."
+    }
+
     private var footer: some View {
         VStack(spacing: 10) {
             Divider().opacity(0.6)
@@ -326,8 +349,13 @@ public struct PopoverView: View {
                 }
                 .toggleStyle(.switch)
                 .controlSize(.mini)
-                .help(controlOn ? "ChargeGuard manages charging. Turn off to let macOS charge normally."
-                                : "macOS charges normally. Turn on to enforce your limit.")
+                .help(controlHelp)
+                if controlOn && !model.isHelperReady {
+                    Text("Not active")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.orange)
+                        .help("Install the helper to enforce your limit")
+                }
                 Spacer()
                 PopoverIconButton(symbol: "gearshape", help: "Settings", size: 24) {
                     model.openMainWindow(.settings)

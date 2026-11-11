@@ -101,13 +101,8 @@ struct DashboardHeroCard: View {
     }
 
     private var timeFact: String? {
-        if battery.isCharging, let m = battery.timeToFullMinutes, m > 0 {
-            return "\(DashboardFormat.duration(minutes: m)) until full"
-        }
-        if !battery.externalConnected, let m = battery.timeToEmptyMinutes, m > 0 {
-            return "\(DashboardFormat.duration(minutes: m)) remaining"
-        }
-        return nil
+        guard let estimate = model.timeEstimate else { return nil }
+        return "\(DashboardFormat.duration(minutes: estimate.minutes)) \(estimate.phrase)"
     }
 
     private var quickActions: some View {
@@ -117,17 +112,17 @@ struct DashboardHeroCard: View {
         let topUpButton = PillButton(topUp ? "Stop Top Up" : "Top Up", symbol: "plus.circle", isActive: topUp) {
             model.perform(topUp ? .stopTopUp : .startTopUp)
         }
-        .disabled(!controlUsable)
-        .help("Charge to 100% once. Ends when you unplug.")
+        .disabled(!topUp && (!controlUsable || model.isCalibrationActive))
+        .help(model.isCalibrationActive && !topUp ? "Not available while calibration runs."
+                                                  : "Charge to 100% once. Ends when you unplug.")
 
         let dischargeButton = PillButton(discharging ? "Stop Discharge" : "Discharge", symbol: "minus.circle",
                                          isActive: discharging) {
             model.perform(discharging ? .stopDischarge : .startDischarge)
         }
-        .disabled(!controlUsable || !model.capabilities.supportsDischarge)
-        .help(model.capabilities.supportsDischarge
-              ? "Run from the battery while plugged in, down to the charge limit."
-              : "Forced discharge is not supported on this Mac.")
+        .disabled(!discharging && !model.canStartDischarge)
+        .help(model.dischargeUnavailableReason.map { $0 + "." }
+              ?? "Run from the battery while plugged in, down to the charge limit.")
 
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 10) { topUpButton; dischargeButton }
@@ -160,15 +155,35 @@ struct DashboardHeroFact: View {
 /// Compact charge-limit control shown at the right of the hero card on wide windows.
 struct DashboardLimitPanel: View {
     @Bindable var model: AppModel
+    /// Slider value while dragging; the limit is only sent on release.
+    @State private var draftLimit: Double?
 
     private var enabled: Bool { model.isHelperReady && model.config.controlEnabled }
+    private var shownLimit: Int { draftLimit.map { Int($0.rounded()) } ?? model.config.chargeLimit }
 
     private var limitBinding: Binding<Double> {
-        Binding(get: { Double(model.config.chargeLimit) },
-                set: { model.setChargeLimit(Int($0.rounded())) })
+        Binding(get: { draftLimit ?? Double(model.config.chargeLimit) },
+                set: { newValue in
+                    let rounded = newValue.rounded()
+                    if draftLimit != nil {
+                        draftLimit = rounded
+                    } else if Int(rounded) != model.config.chargeLimit {
+                        model.setChargeLimit(Int(rounded))
+                    }
+                })
+    }
+
+    private func sliderEditingChanged(_ editing: Bool) {
+        if editing {
+            draftLimit = Double(model.config.chargeLimit)
+        } else {
+            if let draft = draftLimit { model.setChargeLimit(Int(draft.rounded())) }
+            draftLimit = nil
+        }
     }
 
     private var caption: String {
+        if draftLimit != nil { return "Release to set the limit to \(shownLimit)%." }
         if !model.isHelperReady { return "Install the helper to enforce a limit." }
         if !model.config.controlEnabled { return "Charge control is off." }
         var parts: [String] = []
@@ -184,9 +199,9 @@ struct DashboardLimitPanel: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Charge Limit").font(.callout).foregroundStyle(.secondary)
             HStack(alignment: .firstTextBaseline) {
-                Text("\(model.config.chargeLimit)%")
+                Text("\(shownLimit)%")
                     .font(.system(size: 30, weight: .semibold))
-                    .contentTransition(.numericText(value: Double(model.config.chargeLimit)))
+                    .contentTransition(.numericText(value: Double(shownLimit)))
                 Spacer(minLength: 4)
                 Stepper("Charge limit", value: Binding(get: { model.config.chargeLimit },
                                                        set: { model.setChargeLimit($0) }),
@@ -196,9 +211,11 @@ struct DashboardLimitPanel: View {
             // No `step:` — on macOS that draws a tick mark per step (81 here). The binding
             // rounds to whole percents instead.
             Slider(value: limitBinding,
-                   in: Double(CGConstants.minimumChargeLimit)...Double(CGConstants.maximumChargeLimit))
+                   in: Double(CGConstants.minimumChargeLimit)...Double(CGConstants.maximumChargeLimit),
+                   onEditingChanged: sliderEditingChanged)
                 .controlSize(.small)
                 .accessibilityLabel("Charge limit")
+                .accessibilityValue("\(shownLimit) percent")
             Text(caption)
                 .font(.caption)
                 .foregroundStyle(.secondary)

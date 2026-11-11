@@ -156,16 +156,24 @@ struct ScheduleWeekdayChips: View {
     }
 }
 
-/// Toggleable weekday circles for the editor.
+/// Toggleable weekday circles for the editor. An empty selection means "every day", so all
+/// circles show as selected; switching one off starts from all seven days.
 struct ScheduleWeekdayPicker: View {
     @Binding var selection: Set<Int>
+
+    static func toggled(_ day: Int, in selection: Set<Int>) -> Set<Int> {
+        var days = selection.isEmpty ? Set(1...7) : selection
+        if days.contains(day) { days.remove(day) } else { days.insert(day) }
+        // All seven is stored as "every day" (empty), like `normalized()` does on save.
+        return days.count == 7 ? [] : days
+    }
 
     var body: some View {
         HStack(spacing: 6) {
             ForEach(ScheduleFormat.orderedWeekdays, id: \.self) { day in
-                let active = selection.contains(day)
+                let active = selection.isEmpty || selection.contains(day)
                 Button {
-                    if active { selection.remove(day) } else { selection.insert(day) }
+                    selection = Self.toggled(day, in: selection)
                 } label: {
                     Text(ScheduleFormat.shortSymbol(day))
                         .font(.callout.weight(.semibold))

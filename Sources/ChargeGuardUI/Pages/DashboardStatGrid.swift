@@ -47,12 +47,9 @@ struct DashboardStatGrid: View {
     private var timeRemaining: some View {
         let value: String
         let footnote: String
-        if b.isCharging, let m = b.timeToFullMinutes, m > 0 {
-            value = DashboardFormat.duration(minutes: m)
-            footnote = "Until fully charged"
-        } else if !b.externalConnected, let m = b.timeToEmptyMinutes, m > 0 {
-            value = DashboardFormat.duration(minutes: m)
-            footnote = "Until empty at current use"
+        if let estimate = model.timeEstimate {
+            value = DashboardFormat.duration(minutes: estimate.minutes)
+            footnote = estimate.footnote
         } else if b.externalConnected {
             value = "—"
             footnote = b.fullyCharged ? "Fully charged" : "Not charging"

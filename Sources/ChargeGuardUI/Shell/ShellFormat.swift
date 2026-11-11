@@ -37,17 +37,17 @@ enum ShellFormat {
         return String(format: "%d h %02d min", minutes / 60, minutes % 60)
     }
 
-    /// Relevant remaining time: to full while charging, to empty on battery.
-    static func remainingMinutes(_ b: BatterySnapshot) -> Int? {
-        let value = b.isCharging ? b.timeToFullMinutes : (b.externalConnected ? nil : b.timeToEmptyMinutes)
-        guard let value, value > 0, value < 60 * 48 else { return nil }
-        return value
+    /// Relevant remaining time (see `AppModel.timeEstimate`): to the limit while charging
+    /// toward it, to full during Top Up, to the target while discharging, to empty on battery.
+    @MainActor
+    static func remainingMinutes(_ model: AppModel) -> Int? {
+        model.timeEstimate?.minutes
     }
 
-    static func timeCaption(_ b: BatterySnapshot) -> String {
-        if b.isCharging { return "To full" }
-        if !b.externalConnected { return "Remaining" }
-        return "Time"
+    @MainActor
+    static func timeCaption(_ model: AppModel) -> String {
+        if let estimate = model.timeEstimate { return estimate.caption }
+        return model.battery.externalConnected ? "Time" : "Remaining"
     }
 
     static func time(_ date: Date) -> String {

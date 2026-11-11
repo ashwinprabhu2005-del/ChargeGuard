@@ -10,9 +10,12 @@ public struct SettingsPage: View {
 
     public init(model: AppModel) { self.model = model }
 
-    /// Removing only makes sense when something is (or may be) installed.
+    /// Removing makes sense whenever any installed piece exists — even if the helper isn't
+    /// running (a leftover binary, LaunchDaemon plist or command-line tool).
     private var canRemoveHelper: Bool {
-        model.helperConnection != .notInstalled && !model.helperOperationInProgress
+        guard !model.helperOperationInProgress else { return false }
+        if model.isPreview { return model.helperConnection != .notInstalled }
+        return model.helperConnection != .notInstalled || model.helperArtifactsInstalled
     }
 
     public var body: some View {
@@ -22,7 +25,7 @@ public struct SettingsPage: View {
                          symbol: SidebarPage.settings.symbol)
 
             if model.conflictingToolDetected {
-                SettingsConflictCard()
+                SettingsConflictCard(model: model)
             }
 
             SectionHeader("Quick Action", symbol: "bolt")
@@ -38,7 +41,7 @@ public struct SettingsPage: View {
             SectionHeader("About", symbol: "info.circle")
             SettingsAboutCard(model: model)
 
-            Text("ChargeGuard 1.0 — free & open")
+            Text("ChargeGuard \(CGConstants.appVersion) — free & open")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
@@ -72,11 +75,14 @@ public struct SettingsPage: View {
                         .help("Uninstall the background helper and return charging to macOS.")
                         .alert("Remove the helper?", isPresented: $confirmRemoveHelper) {
                             Button("Remove Helper", role: .destructive) {
-                                Task { await model.uninstallHelper() }
+                                Task { await model.uninstallHelper(purgeData: false) }
+                            }
+                            Button("Remove Helper & Data", role: .destructive) {
+                                Task { await model.uninstallHelper(purgeData: true) }
                             }
                             Button("Cancel", role: .cancel) {}
                         } message: {
-                            Text("This restores macOS default charging: the battery charges to 100% again, the power adapter is always used and the MagSafe LED goes back to normal. Charge limits, discharge and schedules stop working until you install the helper again. You’ll be asked for an administrator password.")
+                            Text("This restores macOS default charging: the battery charges to 100% again, the power adapter is always used and the MagSafe LED goes back to normal. Charge limits, discharge and schedules stop working until you install the helper again.\n\n“Remove Helper & Data” also deletes settings, history and logs — after checking that charging is back to normal, so the log is kept if it isn’t. You’ll be asked for an administrator password.")
                         }
                 }
             }

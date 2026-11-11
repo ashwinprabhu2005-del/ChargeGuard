@@ -29,8 +29,11 @@ extension AppModel {
         if prefs.showDockIcon != old.showDockIcon { applyDockIconPreference() }
         if prefs.appearance != old.appearance { applyAppearancePreference() }
         if prefs.launchAtLogin != old.launchAtLogin { applyLaunchAtLoginPreference() }
-        if prefs.anyNotificationEnabled && prefs.enabledNotificationFlags != old.enabledNotificationFlags {
-            NotificationManager.shared.requestAuthorizationIfNeeded()
+        if prefs.anyNotificationEnabled && prefs.enabledNotificationFlags != old.enabledNotificationFlags
+            && prefs.onboardingCompleted {
+            NotificationManager.shared.requestAuthorizationIfNeeded { [weak self] in
+                self?.refreshNotificationAuthorization()
+            }
         }
         if prefs.backgroundUpdates != old.backgroundUpdates || prefs.refreshIntervalSeconds != old.refreshIntervalSeconds {
             reschedulePolling()

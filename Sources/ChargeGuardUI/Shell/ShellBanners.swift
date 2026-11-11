@@ -2,24 +2,18 @@ import SwiftUI
 import ChargeGuardShared
 
 /// Helper-state, conflict and error notices shown at the top of the popover (and reused by
-/// onboarding). Renders nothing when everything is fine.
+/// onboarding and the main window). Renders nothing when everything is fine.
 struct ShellBanners: View {
     let model: AppModel
     var showConflict = true
     var showErrors = true
+    var showHelper = true
 
     var body: some View {
         VStack(spacing: 8) {
-            helperBanner
-            if showConflict && model.conflictingToolDetected {
-                ShellBanner(symbol: "exclamationmark.triangle.fill", tint: .yellow,
-                            title: "Another charge manager is installed",
-                            message: "AlDente's helper was found. Two tools controlling charging will fight — quit AlDente and disable its helper.")
-            }
-            if showErrors, let error = model.lastError {
-                ShellBanner(symbol: "xmark.octagon.fill", tint: .red, title: "Something went wrong", message: error,
-                            onDismiss: { model.lastError = nil })
-            }
+            if showHelper { helperBanner }
+            if showConflict { ShellConflictNotice(model: model) }
+            if showErrors { ShellErrorBanner(model: model) }
         }
     }
 
@@ -43,6 +37,45 @@ struct ShellBanners: View {
                         actionTitle: "Retry", action: { Task { await model.refresh() } })
         case .connected, .unknown:
             EmptyView()
+        }
+    }
+}
+
+/// `model.lastError`: blue "Not now" for an expected refusal from the helper (e.g. "already
+/// at the limit"), red "Something went wrong" for failures.
+struct ShellErrorBanner: View {
+    let model: AppModel
+
+    var body: some View {
+        if let error = model.lastError {
+            if model.lastErrorIsRefusal {
+                ShellBanner(symbol: "info.circle.fill", tint: .blue, title: "Not now", message: error,
+                            onDismiss: { model.lastError = nil })
+            } else {
+                ShellBanner(symbol: "xmark.octagon.fill", tint: .red, title: "Something went wrong", message: error,
+                            onDismiss: { model.lastError = nil })
+            }
+        }
+    }
+}
+
+/// Another charge manager: a strong warning while it is running, a one-line dismissible
+/// reminder while it is only installed.
+struct ShellConflictNotice: View {
+    let model: AppModel
+
+    var body: some View {
+        if model.conflictingToolRunning {
+            ShellBanner(symbol: "exclamationmark.triangle.fill", tint: .yellow,
+                        title: "AlDente is running",
+                        message: "Two charge managers change the same battery settings and undo each other. Quit AlDente while you use ChargeGuard.")
+        } else if model.conflictingToolDetected && !model.conflictNoteDismissed {
+            ShellCompactNote(symbol: "exclamationmark.triangle", tint: .orange,
+                             text: "AlDente is installed but not running — keep it quit.",
+                             actionTitle: model.isHelperReady ? "Re-apply" : nil,
+                             actionHelp: "Write ChargeGuard's charging settings to the hardware again",
+                             action: { model.perform(.reapply) },
+                             onDismiss: { model.dismissConflictNote() })
         }
     }
 }

@@ -33,6 +33,12 @@ enum ShortcutsCatalog {
              detail: "Hand charging back to macOS."),
         Item(symbol: "pause.fill", title: "Pause Charging",
              detail: "Hold charging for a number of minutes."),
+        Item(symbol: "play.fill", title: "Resume Charging",
+             detail: "End a pause right away."),
+        Item(symbol: "arrow.triangle.2.circlepath", title: "Start Battery Calibration",
+             detail: "Run the 6–10 hour calibration routine."),
+        Item(symbol: "macwindow", title: "Open ChargeGuard",
+             detail: "Open the window — assign it a keyboard shortcut in Shortcuts."),
         Item(symbol: "battery.100percent", title: "Get Battery Status",
              detail: "Returns percentage, mode and charging state."),
     ]
@@ -52,6 +58,21 @@ enum ShortcutsCatalog {
         Snippet(text: "\(scheme)://calibrate", detail: "Start battery calibration"),
         Snippet(text: "\(scheme)://open/dashboard", detail: "Open ChargeGuard at a page"),
     ]
+
+    /// Links whose in-app "Try" asks first: long-running or disruptive actions.
+    static func needsConfirmation(_ link: String) -> Bool {
+        confirmationMessage(link) != nil
+    }
+
+    static func confirmationMessage(_ link: String) -> String? {
+        let verb = link.replacingOccurrences(of: "\(scheme)://", with: "").split(separator: "/").first.map(String.init) ?? ""
+        switch verb {
+        case "calibrate": return "Calibration takes 6–10 hours: it charges to 100%, runs the battery down to 10%, charges again and holds. You can cancel it on the Charge Control page."
+        case "disable": return "Charge control turns off and macOS charges to 100% until you turn it back on."
+        case "discharge": return "The Mac runs from its battery down to your limit even though the adapter is connected."
+        default: return nil
+        }
+    }
 
     /// Page names accepted by `chargeguard://open/<page>`.
     static var openablePages: String {

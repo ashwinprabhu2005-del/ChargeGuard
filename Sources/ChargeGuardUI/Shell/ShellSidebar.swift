@@ -6,7 +6,8 @@ import ChargeGuardShared
 struct ShellSidebar: View {
     static let width: CGFloat = 240
     /// Space reserved for the window's traffic-light buttons (transparent title bar).
-    static let titleBarInset: CGFloat = 40
+    static let titleBarInset: CGFloat = 38
+    static let rowHeight: CGFloat = 30
 
     @Bindable var model: AppModel
 
@@ -22,7 +23,7 @@ struct ShellSidebar: View {
             Color.clear.frame(height: Self.titleBarInset)
             brandHeader
                 .padding(.horizontal, 16)
-                .padding(.bottom, 14)
+                .padding(.bottom, 10)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(Self.sections.indices, id: \.self) { i in
@@ -32,8 +33,8 @@ struct ShellSidebar: View {
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(.secondary)
                                 .padding(.leading, 12)
-                                .padding(.top, 14)
-                                .padding(.bottom, 4)
+                                .padding(.top, 10)
+                                .padding(.bottom, 3)
                         }
                         ForEach(section.pages) { page in
                             SidebarRow(page: page, isSelected: model.selectedPage == page) {
@@ -43,9 +44,19 @@ struct ShellSidebar: View {
                     }
                 }
                 .padding(.horizontal, 10)
+                .padding(.bottom, 6)
             }
-            .scrollIndicators(.never)
-            Spacer(minLength: 8)
+            // At the minimum window height the list can be a little taller than its space:
+            // show the scroller when needed and fade the bottom edge so it reads as scrollable.
+            .scrollIndicators(.automatic)
+            .mask(
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 10)
+                }
+            )
+            Spacer(minLength: 6)
             helperStatus
                 .padding(.horizontal, 16)
                 .padding(.bottom, 10)
@@ -113,17 +124,31 @@ struct ShellSidebar: View {
 
     // MARK: Bottom bar
 
+    /// On, off, or switched on but not enforced because the helper isn't running.
+    private var powerState: SidebarPowerButton.State {
+        guard model.config.controlEnabled else { return .off }
+        return model.isHelperReady ? .on : .waiting
+    }
+
+    private var powerSubtitle: String {
+        switch powerState {
+        case .on: return "On"
+        case .off: return "Off"
+        case .waiting: return model.helperConnection == .unknown ? "Waiting for helper" : "Not active"
+        }
+    }
+
     private var bottomBar: some View {
         HStack(spacing: 8) {
-            SidebarPowerButton(isOn: model.config.controlEnabled) {
+            SidebarPowerButton(state: powerState) {
                 model.setControlEnabled(!model.config.controlEnabled)
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text("Charge Control")
                     .font(.system(size: 11.5, weight: .semibold))
-                Text(model.config.controlEnabled ? "On" : "Off")
+                Text(powerSubtitle)
                     .font(.system(size: 11))
-                    .foregroundStyle(model.config.controlEnabled ? Color.green : Color.secondary)
+                    .foregroundStyle(powerState.color)
             }
             .lineLimit(1)
             .fixedSize()
@@ -161,7 +186,7 @@ private struct SidebarRow: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
-            .frame(height: 32)
+            .frame(height: ShellSidebar.rowHeight)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(isSelected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(hovering ? 0.05 : 0))
@@ -174,32 +199,53 @@ private struct SidebarRow: View {
     }
 }
 
-/// Master enable switch, drawn as a round power button (green while charge control is on).
+/// Master enable switch, drawn as a round power button: green while charge control is on
+/// and enforced, orange while it is switched on but the helper isn't running.
 private struct SidebarPowerButton: View {
-    let isOn: Bool
+    enum State {
+        case on, off, waiting
+        var color: Color {
+            switch self {
+            case .on: return .green
+            case .off: return .secondary
+            case .waiting: return .orange
+            }
+        }
+    }
+
+    let state: State
     let action: () -> Void
-    @State private var hovering = false
+    @SwiftUI.State private var hovering = false
+
+    private var filled: Bool { state != .off }
 
     var body: some View {
         Button(action: action) {
             Image(systemName: "power")
                 .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(isOn ? Color.white : Color.secondary)
+                .foregroundStyle(filled ? Color.white : Color.secondary)
                 .frame(width: 36, height: 36)
                 .background(
-                    Circle().fill(isOn ? AnyShapeStyle(Color.green.gradient)
-                                       : AnyShapeStyle(Color.primary.opacity(hovering ? 0.14 : 0.08)))
+                    Circle().fill(filled ? AnyShapeStyle(state.color.gradient)
+                                         : AnyShapeStyle(Color.primary.opacity(hovering ? 0.14 : 0.08)))
                 )
-                .overlay(Circle().strokeBorder(Color.primary.opacity(isOn ? 0 : 0.08)))
-                .shadow(color: isOn ? Color.green.opacity(0.35) : .clear, radius: 6, y: 1)
+                .overlay(Circle().strokeBorder(Color.primary.opacity(filled ? 0 : 0.08)))
+                .shadow(color: filled ? state.color.opacity(0.35) : .clear, radius: 6, y: 1)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(isOn ? "Charge control is on — click to let macOS charge normally"
-                   : "Charge control is off — click to enforce your charge limit")
+        .help(help)
         .accessibilityLabel("Charge control")
-        .accessibilityValue(isOn ? "On" : "Off")
+        .accessibilityValue(state == .on ? "On" : state == .off ? "Off" : "On, not active until the helper runs")
+    }
+
+    private var help: String {
+        switch state {
+        case .on: return "Charge control is on — click to let macOS charge normally"
+        case .off: return "Charge control is off — click to enforce your charge limit"
+        case .waiting: return "Charge control is switched on but not active: install or start the helper (Settings › Helper). Click to switch it off."
+        }
     }
 }
 

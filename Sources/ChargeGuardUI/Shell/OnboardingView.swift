@@ -8,6 +8,10 @@ import ChargeGuardShared
 public struct OnboardingView: View {
     @Bindable var model: AppModel
     @State private var step: Step
+    /// "Start at login" choice on the Recommended step (on by default; applied when the
+    /// user moves on from that step, so skipping onboarding changes nothing).
+    @State private var startAtLogin = true
+    @State private var sawRecommended = false
 
     public init(model: AppModel) {
         self.model = model
@@ -18,6 +22,11 @@ public struct OnboardingView: View {
     init(model: AppModel, step: Step) {
         self.model = model
         self._step = State(initialValue: step)
+    }
+
+    /// Snapshot entry point: the onboarding sheet at step `index` (0 = welcome … 4 = done).
+    public static func snapshot(model: AppModel, stepIndex: Int) -> some View {
+        OnboardingView(model: model, step: Step(rawValue: stepIndex) ?? .welcome)
     }
 
     enum Step: Int, CaseIterable {
@@ -143,7 +152,7 @@ public struct OnboardingView: View {
     }
 
     private var recommended: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 12) {
             stepTitle("Recommended settings", subtitle: "Good defaults for a Mac that's plugged in most of the day. You can change everything later.")
             CGCard {
                 HStack {
@@ -166,6 +175,19 @@ public struct OnboardingView: View {
                     .foregroundStyle(.secondary)
             }
             CGCard {
+                Toggle(isOn: $startAtLogin) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Start ChargeGuard at login (recommended)").font(.system(size: 13, weight: .semibold))
+                        Text("Keeps the menu bar icon and notifications after a restart. The helper enforces your limit either way.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.switch)
+                .onAppear { sawRecommended = true }
+            }
+            CGCard {
                 HStack {
                     Text("When the Mac sleeps").font(.system(size: 13, weight: .semibold))
                     Spacer()
@@ -182,16 +204,15 @@ public struct OnboardingView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
                 Image(systemName: "lightbulb.fill").foregroundStyle(.yellow)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Turn off macOS's Optimized Battery Charging. It works on its own schedule and can hold the battery at a different level than your limit.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("Open Battery Settings…") { Self.openBatterySettings() }
-                        .controlSize(.small)
-                }
+                Text("Turn off macOS's Optimized Battery Charging. It works on its own schedule and can hold the battery at a different level than your limit.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Battery Settings…") { Self.openBatterySettings() }
+                    .controlSize(.small)
+                    .fixedSize()
             }
         }
     }
@@ -309,10 +330,15 @@ public struct OnboardingView: View {
         }
     }
 
-    private var conflictWarning: some View {
-        ShellBanner(symbol: "exclamationmark.triangle.fill", tint: .yellow,
-                    title: "AlDente's helper is installed",
-                    message: "Two charge managers will fight over the same battery settings. Quit AlDente and disable its helper (in AlDente's settings) before using ChargeGuard.")
+    @ViewBuilder private var conflictWarning: some View {
+        if model.conflictingToolRunning {
+            ShellBanner(symbol: "exclamationmark.triangle.fill", tint: .yellow,
+                        title: "AlDente is running",
+                        message: "Two charge managers will fight over the same battery settings. Quit AlDente and disable its helper (in AlDente's settings) before using ChargeGuard.")
+        } else {
+            ShellCompactNote(symbol: "exclamationmark.triangle", tint: .orange,
+                             text: "AlDente is installed but not running — keep it quit while you use ChargeGuard.")
+        }
     }
 
     // MARK: Helper state
@@ -363,12 +389,26 @@ public struct OnboardingView: View {
 
     private func go(_ delta: Int) {
         guard let next = Step(rawValue: step.rawValue + delta) else { return }
+        if step == .recommended && delta > 0 { applyStartAtLogin() }
         withAnimation(.snappy(duration: 0.25)) { step = next }
     }
 
+    private func applyStartAtLogin() {
+        guard sawRecommended, model.prefs.launchAtLogin != startAtLogin else { return }
+        model.prefs.launchAtLogin = startAtLogin
+    }
+
     private func finish() {
+        if step == .recommended { applyStartAtLogin() }
         model.prefs.onboardingCompleted = true
         model.showOnboarding = false
+        // Ask for notification permission now that the user knows what ChargeGuard does
+        // (not on top of the welcome screen at first launch).
+        if !model.isPreview && model.prefs.anyNotificationEnabled {
+            NotificationManager.shared.requestAuthorizationIfNeeded { [weak model] in
+                model?.refreshNotificationAuthorization()
+            }
+        }
     }
 
     static func openBatterySettings() {

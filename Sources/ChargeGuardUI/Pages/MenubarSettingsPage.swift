@@ -54,10 +54,14 @@ public struct MenubarSettingsPage: View {
                           subtitle: "Tint the icon by state (green, orange, blue) instead of matching the menu bar text.",
                           isOn: $model.prefs.menuBarColorful)
                 PBDivider()
-                ToggleRow("Use Hardware Percentage", symbol: "cpu",
-                          subtitle: "Show the battery’s raw reading instead of the macOS percentage.",
-                          help: "macOS rounds and smooths the percentage it shows. The hardware value is the battery’s own measurement and is usually a little lower near full. This only affects the menu bar text.",
-                          isOn: $model.prefs.menuBarUseHardwarePercent)
+                SettingRow("Percentage", symbol: "percent",
+                           subtitle: model.prefs.showHardwarePercentage
+                               ? "Shows the hardware percentage, like the rest of ChargeGuard."
+                               : "Shows the macOS percentage, like the rest of ChargeGuard.") {
+                    Button("Change in Other…") { model.selectedPage = .other }
+                        .buttonStyle(PBSmallButtonStyle())
+                        .help("Other › Show Hardware Percentage decides which number ChargeGuard displays everywhere.")
+                }
             }
         }
     }

@@ -56,22 +56,36 @@ enum MainMenuBuilder {
         return menu
     }
 
+    /// Sidebar pages reachable with ⌘1…⌘9 (in sidebar order).
+    static let shortcutPages: [SidebarPage] = [.dashboard, .chargeControl, .sleepBehavior, .energyUse,
+                                               .schedule, .shortcuts, .popover, .menubar, .other]
+
     private static func controlMenu(target: AppDelegate) -> NSMenu {
         let menu = NSMenu(title: "Battery")
-        let items: [(String, Selector, String)] = [
-            ("Dashboard", #selector(AppDelegate.showDashboard(_:)), "1"),
-            ("Charge Control", #selector(AppDelegate.showChargeControl(_:)), "2"),
-            ("Top Up to 100%", #selector(AppDelegate.toggleTopUp(_:)), "u"),
-            ("Discharge", #selector(AppDelegate.toggleDischarge(_:)), "d"),
-            ("Charge Control", #selector(AppDelegate.toggleChargeControl(_:)), ""),
-        ]
-        for (index, (title, action, key)) in items.enumerated() {
-            if index == 2 { menu.addItem(.separator()) }
-            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        for (index, page) in shortcutPages.enumerated() {
+            let item = NSMenuItem(title: "Show \(page.title)", action: #selector(AppDelegate.showPage(_:)),
+                                  keyEquivalent: "\(index + 1)")
+            item.representedObject = page.rawValue
             item.target = target
-            if key == "u" || key == "d" { item.keyEquivalentModifierMask = [.command, .shift] }
             menu.addItem(item)
         }
+        menu.addItem(.separator())
+        let actions: [(String, Selector, String)] = [
+            ("Top Up to 100%", #selector(AppDelegate.toggleTopUp(_:)), "u"),
+            ("Discharge", #selector(AppDelegate.toggleDischarge(_:)), "d"),
+        ]
+        for (title, action, key) in actions {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.target = target
+            item.keyEquivalentModifierMask = [.command, .shift]
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        // The master switch: a checkmark item whose title says what the checkmark means.
+        let toggle = NSMenuItem(title: "Charge Control Enabled", action: #selector(AppDelegate.toggleChargeControl(_:)),
+                                keyEquivalent: "")
+        toggle.target = target
+        menu.addItem(toggle)
         return menu
     }
 

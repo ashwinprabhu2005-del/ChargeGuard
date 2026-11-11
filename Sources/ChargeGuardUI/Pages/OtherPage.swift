@@ -16,9 +16,9 @@ public struct OtherPage: View {
 
             SectionHeader("Display", symbol: "display")
             CGCard {
-                ToggleRow("Hardware Battery Percentage", symbol: "percent",
-                          subtitle: percentComparison,
-                          help: "macOS shows a smoothed percentage that reaches 100% slightly before the battery is completely full and holds it there for a while. The hardware percentage is the battery’s own raw reading (current charge ÷ full-charge capacity), so it is often a few points lower near the top. This option only changes what ChargeGuard displays — whether the charge limit uses the hardware value is set on the Charge Control page.",
+                ToggleRow("Show Hardware Percentage", symbol: "percent",
+                          subtitle: percentComparison + ". Applies to the menu bar, popover and dashboard.",
+                          help: "macOS shows a smoothed percentage that reaches 100% slightly before the battery is completely full and holds it there for a while. The hardware percentage is the battery’s own raw reading (current charge ÷ full-charge capacity), so it is often a few points lower near the top. This option only changes what ChargeGuard displays — whether the charge limit is decided by the hardware value is set in Charge Control › Decide Using Hardware Percentage.",
                           isOn: $model.prefs.showHardwarePercentage)
                 PBDivider()
                 ToggleRow("Show Dock Icon", symbol: "dock.rectangle",
@@ -72,8 +72,47 @@ public struct OtherPage: View {
 struct OtherNotificationsCard: View {
     @Bindable var model: AppModel
 
+    /// macOS will not show ChargeGuard's notifications.
+    private var blocked: Bool {
+        model.notificationAuthorization == .denied || model.notificationAuthorization == .unavailable
+    }
+
+    private var blockedText: String {
+        model.notificationAuthorization == .unavailable
+            ? "Notifications only work when ChargeGuard runs as an app (ChargeGuard.app)."
+            : "Notifications are turned off for ChargeGuard in System Settings, so these switches have no effect until you allow them there."
+    }
+
     var body: some View {
         CGCard {
+            if blocked {
+                HStack(alignment: .top) {
+                    PBNote(text: blockedText, symbol: "bell.slash.fill", tint: .orange)
+                    Spacer(minLength: 0)
+                }
+                PBDivider()
+            }
+            Group { toggles }
+                .opacity(blocked ? 0.5 : 1)
+            HStack {
+                PBNote(text: "Banners and sounds are managed in System Settings.", symbol: "bell")
+                Spacer(minLength: 8)
+                Button {
+                    openNotificationSettings()
+                } label: {
+                    Label("Notification Settings", systemImage: "arrow.up.forward.app")
+                }
+                .buttonStyle(PBSmallButtonStyle())
+            }
+            .padding(.top, 2)
+        }
+        .onAppear { model.refreshNotificationAuthorization() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshNotificationAuthorization()
+        }
+    }
+
+    @ViewBuilder private var toggles: some View {
             ToggleRow("Charge Limit Reached", symbol: "flag.checkered",
                       isOn: $model.prefs.notifyLimitReached)
             PBDivider()
@@ -94,18 +133,6 @@ struct OtherNotificationsCard: View {
             ToggleRow("Helper Problems", symbol: "exclamationmark.triangle",
                       subtitle: "If the background helper stops responding.",
                       isOn: $model.prefs.notifyHelperProblems)
-            HStack {
-                PBNote(text: "Banners and sounds are managed in System Settings.", symbol: "bell")
-                Spacer(minLength: 8)
-                Button {
-                    openNotificationSettings()
-                } label: {
-                    Label("Notification Settings", systemImage: "arrow.up.forward.app")
-                }
-                .buttonStyle(PBSmallButtonStyle())
-            }
-            .padding(.top, 2)
-        }
     }
 
     /// Opens the Notifications pane of System Settings, focused on ChargeGuard when

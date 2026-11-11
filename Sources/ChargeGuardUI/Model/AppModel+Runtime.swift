@@ -43,6 +43,8 @@ final class AppModelRuntime {
     var consecutiveFailures = 0
     /// The helper was reachable at least once during this app session.
     var everConnected = false
+    /// The last helper refusal reported from a poll (not re-reported every poll).
+    var lastReportedPollError: String?
     /// Install/uninstall in progress: an unreachable helper is expected, do not notify.
     var expectingHelperDowntime = false
     /// Locally detected capabilities (read-only SMC probe), used when the helper is absent.
@@ -50,16 +52,29 @@ final class AppModelRuntime {
     var localCapabilitiesTask: Task<Void, Never>?
 
     // MARK: Config sync
-    /// Incremented on every local edit of `config`. A helper reply only replaces the local
-    /// config if no edit happened since its request was sent (prevents clobbering).
+    /// Incremented on every local change of `config` that is not tracked in `pendingEdits`
+    /// (commands mirrored locally, confirmed pushes). A helper reply only replaces the local
+    /// config if nothing changed since its request was sent (prevents stale replies from
+    /// undoing newer state).
     var configGeneration = 0
     /// Pending debounced push (nil when nothing is waiting).
     var configPushTask: Task<Void, Never>?
-    var configPushInFlight = false
-    /// Another push was requested while one was in flight; send the latest config afterwards.
+    /// The push loop currently talking to the helper (nil when idle). Commands await it so
+    /// app → helper changes arrive in order.
+    var configPushRunner: Task<Void, Never>?
+    /// More edits arrived while a push was in flight; send again afterwards.
     var configPushAgain = false
+    /// Fields the user changed that the helper has not confirmed yet.
+    var pendingEdits = PendingConfigEdits()
+    /// The helper's config as last confirmed by the helper itself (nil until it answered).
+    var helperConfig: ChargeConfig?
+    /// Config read from the helper's world-readable config.json at launch (display baseline
+    /// until the helper answers).
+    var savedConfig: ChargeConfig?
 
     // MARK: Misc
+    /// `openMainWindow` was called before the app delegate installed its handler.
+    var pendingWindowRequest = false
     var lastConflictCheck: Date = .distantPast
     var errorClearTask: Task<Void, Never>?
     /// Recent user-initiated commands (to avoid notifying about things the user just did).
@@ -73,7 +88,7 @@ final class AppModelRuntime {
         }
     }
 
-    var hasPendingConfigEdits: Bool { configPushTask != nil || configPushInFlight || configPushAgain }
+    var isPushingConfig: Bool { configPushTask != nil || configPushRunner != nil }
 }
 
 extension AppModel {
