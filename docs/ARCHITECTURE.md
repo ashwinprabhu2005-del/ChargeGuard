@@ -267,7 +267,8 @@ onBatteryBelowThreshold → !pluggedIn && p <= lowPowerThreshold.
 - Launch at login: SMAppService.mainApp.register()/unregister(); fall back to a LaunchAgent
   plist in ~/Library/LaunchAgents only if SMAppService throws.
 - Helper install: `NSAppleScript("do shell script \"'<bundle>/Contents/Resources/install-helper.sh' '<bundle path>'\" with administrator privileges")`.
-  Uninstall: same with `uninstall-helper.sh`. After install, poll the socket for up to 10 s.
+  Uninstall: same with `uninstall-helper.sh`. After install, poll the socket for up to 10 s
+  (the script itself already waits until the helper answers a status request).
 - Debug file: JSON with app version, prefs, helper status, capabilities, battery snapshot,
   BatteryReader.rawProperties (stringified), last 200 lines of helper log, SMC charging keys.
 
@@ -280,18 +281,53 @@ build/ChargeGuard.app/Contents/
   MacOS/ChargeGuard     (from .build/release/ChargeGuardApp)
   Resources/chargeguard-helper, Resources/chargeguard (CLI),
   Resources/install-helper.sh, Resources/uninstall-helper.sh,
-  Resources/com.chargeguard.helper.plist, Resources/AppIcon.icns
+  Resources/com.chargeguard.helper.plist (reference copy), Resources/AppIcon.icns
 ```
-Ad-hoc codesign (`codesign --force --deep -s - --identifier …`).
-install-helper.sh (run as root): copy helper → /Library/PrivilegedHelperTools/com.chargeguard.helper
-(root:wheel 755), CLI → /usr/local/bin/chargeguard, plist → /Library/LaunchDaemons (root:wheel
-644), mkdir support/log dirs, `launchctl bootout system/com.chargeguard.helper` (ignore errors),
-`launchctl bootstrap system <plist>`, `launchctl enable`, `launchctl kickstart -k`. Prints a
-warning if AlDente's helper plist exists. uninstall-helper.sh: bootout (helper restores defaults
-on SIGTERM), remove files, keep or remove support dir based on `--purge`.
+Ad-hoc codesign, inner binaries first with their own identifiers; the helper and CLI with
+`--options runtime` (hardened runtime, no DYLD_* injection into root processes).
+
+LaunchDaemon: Label, ProgramArguments [helper, --daemon], RunAtLoad, KeepAlive,
+ThrottleInterval 5, ExitTimeOut 30 (launchd's default is 5 s before SIGKILL, and a SIGKILL skips
+the SIGTERM restore), StandardOut/ErrorPath helper.log. install-helper.sh writes this plist
+itself from fixed content; Resources/com.chargeguard.helper.plist must stay identical
+(Tests/PackagingTests checks it).
+
+install-helper.sh (run as root): validate the bundle (signed helper + CLI identifiers) → stage
+root-owned copies → if loaded: `launchctl bootout`, then wait until `launchctl print` fails
+(UNLOAD_TIMEOUT 40 s > ExitTimeOut); still loaded → fail before touching any file →
+`chargeguard restore-defaults` (staged CLI; a failure here is only a note) → copy helper →
+/Library/PrivilegedHelperTools/com.chargeguard.helper (root:wheel 755), CLI →
+/usr/local/bin/chargeguard (unless a foreign file), plist → /Library/LaunchDaemons (root:wheel
+644), mkdir support/log dirs, move helper.log > 5 MB to helper.log.1 → `launchctl enable`,
+`launchctl bootstrap system <plist>` (RunAtLoad starts it; NO kickstart -k) with one retry after
+waiting for unload → wait until `chargeguard status` succeeds (START_TIMEOUT 15 s, else exit 3).
+If anything fails after the old job was booted out and before the new one is loaded, an EXIT
+trap bootstraps the installed plist again, or failing that runs `restore-defaults`. Prints a
+warning if AlDente's helper plist exists.
+
+uninstall-helper.sh [--purge] [--force] [app]: find the restore tool (the CLI in the given app,
+the bundle the script is in, or /usr/local/bin/chargeguard; staged and signature-checked) →
+bootout + wait until unloaded (fail, keep everything, if it stays loaded) →
+`chargeguard restore-defaults`. It runs whether or not the job was loaded, so a crashed or
+SIGKILLed helper is covered. If it does not exit 0, remove nothing, bootstrap the helper again
+if it was loaded, and exit 1, unless --force. → remove files, keep or remove the support/log dirs
+based on `--purge`. The final message depends on the verified read-back.
+
+`chargeguard restore-defaults [--check]` (CLI, the only CLI path that writes SMC keys): refuses
+(exit 4) if the helper answers a ping. Opens a fresh SMC connection (5 attempts). For each of
+CHIE, CH0I, CHTE, CH0B, CH0C, ACLC that exists: read; if not all-zero and running as root, write
+zeros of the key's size and read back, up to 5 attempts 1 s apart. Exit 0 iff every adapter and
+charging key reads back as zero. ACLC is best effort (macOS may report its own colour there).
+It never writes without root or with --check.
 
 ## Testing commands
 - `swift build` (debug), `swift test`, `swift build -c release`.
+- `Tests/PackagingTests` runs install-helper.sh / uninstall-helper.sh against a fake root in a
+  temp dir (all system paths and launchctl/codesign/install/id rewritten to sandbox stubs; a
+  guard fails the test if any line still names a real system path), plus the restore logic
+  against a fake SMC. They never need or use root.
+- `chargeguard restore-defaults --check` is read-only and safe to run anywhere. Never run
+  `restore-defaults` without `--check` as root on a development Mac (it writes SMC keys).
 - Use a private scratch path per agent if building concurrently: `--scratch-path .build-<name>`.
 - UI snapshots: `.build/debug/ui-snapshots <dir> [filter]` then view PNGs with the Read tool.
 - Dry-run helper as user:

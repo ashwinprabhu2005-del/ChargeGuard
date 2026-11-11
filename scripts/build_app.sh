@@ -298,9 +298,11 @@ fi
 # ---------------------------------------------------------------------------------------
 step "Code signing (ad-hoc)"
 # Inner executables first, each with its own identifier, then the bundle itself. No --deep:
-# it would re-sign the inner binaries with the app's identifier.
-codesign --force --sign - --timestamp=none --identifier "$HELPER_ID" "$RES/chargeguard-helper"
-codesign --force --sign - --timestamp=none --identifier "$CLI_ID" "$RES/chargeguard"
+# it would re-sign the inner binaries with the app's identifier. The helper (root) and the CLI
+# (run as root by the install scripts) use the hardened runtime, so DYLD_* environment
+# variables cannot inject code into them.
+codesign --force --sign - --timestamp=none --options runtime --identifier "$HELPER_ID" "$RES/chargeguard-helper"
+codesign --force --sign - --timestamp=none --options runtime --identifier "$CLI_ID" "$RES/chargeguard"
 codesign --force --sign - --timestamp=none --identifier "$APP_ID" "$APP"
 
 step "Verifying"
@@ -312,6 +314,10 @@ identifier_of() { codesign --display --verbose=1 "$1" 2>&1 | sed -n 's/^Identifi
 [[ "$(identifier_of "$RES/chargeguard-helper")" == "$HELPER_ID" ]] || die "helper identifier mismatch"
 [[ "$(identifier_of "$RES/chargeguard")" == "$CLI_ID" ]] || die "CLI identifier mismatch"
 [[ "$(identifier_of "$APP")" == "$APP_ID" ]] || die "app identifier mismatch"
+for binary in "$RES/chargeguard-helper" "$RES/chargeguard"; do
+    flags="$(codesign --display --verbose=1 "$binary" 2>&1 | sed -n 's/^CodeDirectory.* flags=\([^ ]*\).*/\1/p' || true)"
+    [[ "$flags" == *runtime* ]] || die "$binary is not signed with the hardened runtime (flags: ${flags:-none})"
+done
 bash -n "$RES/install-helper.sh" && bash -n "$RES/uninstall-helper.sh" || die "bundled scripts have syntax errors"
 
 # ---------------------------------------------------------------------------------------
@@ -323,7 +329,7 @@ printf '    %-18s %s\n' "App" "$APP_ID"
 printf '    %-18s %s\n' "Helper" "$HELPER_ID ($("$RES/chargeguard-helper" --version 2>/dev/null || echo "version unknown"))"
 printf '    %-18s %s\n' "CLI" "$CLI_ID ($("$RES/chargeguard" version 2>/dev/null | head -n 1 || echo "version unknown"))"
 printf '    %-18s %s\n' "App Intents" "$INTENTS_STATUS"
-printf '    %-18s %s\n' "Signature" "ad-hoc, verified"
+printf '    %-18s %s\n' "Signature" "ad-hoc, verified (helper and CLI: hardened runtime)"
 echo
 (cd "$ROOT/build" && find "$APP_NAME.app" -not -path '*/_CodeSignature/*' | sort | sed 's/^/    /')
 

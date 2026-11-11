@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  LaunchDaemon for the ChargeGuard root helper.
-  Installed by install-helper.sh to /Library/LaunchDaemons/com.chargeguard.helper.plist
-  (root:wheel 0644). The helper restores macOS default charging when launchd stops it.
+  LaunchDaemon for the ChargeGuard root helper, for reference. install-helper.sh writes this
+  exact content itself to /Library/LaunchDaemons/com.chargeguard.helper.plist (root:wheel
+  0644) instead of copying this file, so a modified bundle cannot change what launchd runs as
+  root. Keep the two in sync (Tests/PackagingTests checks this).
+
+  The helper restores macOS default charging when launchd stops it. ExitTimeOut gives it
+  30 seconds for that before launchd sends SIGKILL (the default is 5 seconds).
 -->
 <plist version="1.0">
 <dict>
@@ -20,6 +24,8 @@
 	<true/>
 	<key>ThrottleInterval</key>
 	<integer>5</integer>
+	<key>ExitTimeOut</key>
+	<integer>30</integer>
 	<key>StandardOutPath</key>
 	<string>/Library/Logs/ChargeGuard/helper.log</string>
 	<key>StandardErrorPath</key>
