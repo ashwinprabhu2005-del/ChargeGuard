@@ -12,8 +12,14 @@ final class ActuatorTests: XCTestCase {
     override func setUp() {
         hardware = FakeHardware()
         logs = LogCapture()
-        actuator = HardwareActuator(hardware: hardware, logger: HelperLogger(verbose: true, sink: logs.sink))
+        actuator = makeActuator()
         state = ControllerState()
+    }
+
+    private func makeActuator(tool: String? = nil) -> HardwareActuator {
+        HardwareActuator(hardware: hardware, logger: HelperLogger(verbose: true, sink: logs.sink),
+                         timing: HardwareActuator.Timing(retryTimeout: 0.2, retryDelay: 0.01),
+                         conflictingTool: { tool })
     }
 
     private func decision(charging: Bool = true, adapter: Bool = true, led: LEDColor = .system) -> ControlDecision {

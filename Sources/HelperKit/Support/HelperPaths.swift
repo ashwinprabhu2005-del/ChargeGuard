@@ -26,4 +26,8 @@ struct HelperPaths: Equatable, Sendable {
     var statePath: String { supportDirectory + "/state.json" }
     var historyPath: String { supportDirectory + "/history.csv" }
     var healthLogPath: String { supportDirectory + "/health.csv" }
+    /// The user's own Low Power Mode settings from before the helper changed them.
+    var lowPowerBaselinePath: String { supportDirectory + "/lowpowermode-baseline.json" }
+    /// launchd sends the helper's stdout/stderr here (see the LaunchDaemon plist).
+    var helperLogPath: String { logDirectory + "/helper.log" }
 }

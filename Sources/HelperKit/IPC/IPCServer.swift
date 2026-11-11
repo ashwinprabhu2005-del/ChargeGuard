@@ -8,26 +8,41 @@ import Darwin
 ///
 /// The socket is world-connectable (0666) on purpose so the unprivileged app and CLI can
 /// read status; every connection is identified with `getpeereid()` and mutating requests
-/// are authorised by the request handler. Connections are served on a concurrent queue with
-/// a cap on simultaneous clients, a size limit and a total per-connection deadline.
+/// are authorised by the request handler.
+///
+/// Hostile local clients are contained by:
+/// - a size limit and one overall deadline for reading the request and another for
+///   writing the response (`IPCConnection`), so a slot is held for a bounded time;
+/// - a cap on simultaneous connections, plus slots reserved for privileged peers (root and
+///   administrators, who can stop a discharge), so unprivileged clients can never starve
+///   them;
+/// - a per-user cap for unprivileged peers;
+/// - waiting clients are queued (no thread blocks while waiting) and answered "busy" after
+///   `timeout`; beyond `maxQueuedConnections` new clients are dropped.
 final class IPCServer: @unchecked Sendable {
     struct Limits: Sendable {
         /// Largest accepted request line (a full config with 50 schedules is ~15 KB).
         var maxRequestBytes = 256 * 1024
-        /// Total time a client gets to send its request (and to receive the response).
+        /// Time a client gets to send its request, and separately to receive the response.
         var timeout: TimeInterval = 5
-        /// Connections served at the same time. Further clients wait (up to `timeout`) for
-        /// a free slot, so a few slow or hostile clients cannot starve everyone else.
+        /// Connections served at the same time by anyone. Further clients wait (up to
+        /// `timeout`) for a free slot.
         var maxConcurrentConnections = 8
         /// Accepted connections waiting for a slot; beyond this, new clients are dropped.
         var maxQueuedConnections = 64
+        /// Extra slots only privileged peers (root/admin) may use.
+        var reservedPrivilegedConnections = 2
+        /// Connections (served or waiting) one unprivileged user may have at a time.
+        var maxConnectionsPerUser = 4
 
         init(maxRequestBytes: Int = 256 * 1024, timeout: TimeInterval = 5, maxConcurrentConnections: Int = 8,
-             maxQueuedConnections: Int = 64) {
+             maxQueuedConnections: Int = 64, reservedPrivilegedConnections: Int = 2, maxConnectionsPerUser: Int = 4) {
             self.maxRequestBytes = maxRequestBytes
             self.timeout = timeout
             self.maxConcurrentConnections = maxConcurrentConnections
             self.maxQueuedConnections = maxQueuedConnections
+            self.reservedPrivilegedConnections = reservedPrivilegedConnections
+            self.maxConnectionsPerUser = maxConnectionsPerUser
         }
     }
 
@@ -49,14 +64,17 @@ final class IPCServer: @unchecked Sendable {
 
     typealias Handler = (Data, PeerCredentials) -> HelperResponse
 
+    static let busyMessage = "The helper is busy; try again"
+
     let socketPath: String
     private let limits: Limits
     private let logger: HelperLogger
+    private let warnings: LogRateLimiter
     private let handler: Handler
+    private let isPrivileged: (PeerCredentials) -> Bool
     private let acceptQueue = DispatchQueue(label: "com.chargeguard.helper.ipc.accept")
     private let connectionQueue = DispatchQueue(label: "com.chargeguard.helper.ipc.connection",
                                                 attributes: .concurrent)
-    private let connectionSlots: DispatchSemaphore
 
     private let lock = NSLock()
     private var listenFD: Int32 = -1
@@ -65,15 +83,33 @@ final class IPCServer: @unchecked Sendable {
     /// helper instance created at the same path.
     private var socketInode: ino_t?
     private var stopped = false
-    /// Connections accepted but not finished (waiting for a slot or being served).
-    private var activeConnections = 0
 
-    init(socketPath: String, limits: Limits = Limits(), logger: HelperLogger, handler: @escaping Handler) {
+    // Admission state (guarded by `lock`).
+    private enum Slot { case general, reserved }
+    private struct Waiting {
+        let connection: IPCConnection
+        let uid: uid_t?
+        let privileged: Bool
+        let since: UInt64
+    }
+    private var waiting: [Waiting] = []
+    private var servingGeneral = 0
+    private var servingReserved = 0
+    /// Connections (served or waiting) per unprivileged uid.
+    private var perUser: [uid_t: Int] = [:]
+
+    /// - Parameter isPrivileged: whether a peer may use the reserved slots (production: the
+    ///   same rule that authorises mutating requests).
+    init(socketPath: String, limits: Limits = Limits(), logger: HelperLogger,
+         warnings: LogRateLimiter = LogRateLimiter(),
+         isPrivileged: @escaping (PeerCredentials) -> Bool = { $0.uid == 0 },
+         handler: @escaping Handler) {
         self.socketPath = socketPath
         self.limits = limits
         self.logger = logger
+        self.warnings = warnings
+        self.isPrivileged = isPrivileged
         self.handler = handler
-        connectionSlots = DispatchSemaphore(value: max(1, limits.maxConcurrentConnections))
     }
 
     deinit { stop() }
@@ -140,7 +176,8 @@ final class IPCServer: @unchecked Sendable {
     }
 
     /// Stops accepting, closes the listening socket and removes the socket file. In-flight
-    /// connections finish on their own. Idempotent.
+    /// connections finish on their own; waiting ones are told the helper is stopping.
+    /// Idempotent.
     func stop() {
         lock.lock()
         guard !stopped else {
@@ -153,8 +190,13 @@ final class IPCServer: @unchecked Sendable {
         let inode = socketInode
         acceptSource = nil
         listenFD = -1
+        let abandoned = waiting
+        waiting.removeAll()
         lock.unlock()
 
+        for entry in abandoned {
+            connectionQueue.async { entry.connection.reject("The helper is stopping") }
+        }
         if let source {
             source.cancel()          // the cancel handler closes the descriptor
         } else if fd >= 0 {
@@ -177,37 +219,109 @@ final class IPCServer: @unchecked Sendable {
                 return   // EAGAIN: drained; anything else: the source fires again if needed
             }
             configureClientSocket(client)
-            guard reserveConnection() else {
-                logger.warn("too many pending IPC connections; dropping one")
-                close(client)
-                continue
-            }
-            let connection = IPCConnection(fd: client, limits: limits, logger: logger, handler: handler)
-            let slotWait = limits.timeout
-            connectionQueue.async { [weak self, connectionSlots] in
-                if connectionSlots.wait(timeout: .now() + slotWait) == .success {
-                    connection.serve()
-                    connectionSlots.signal()
-                } else {
-                    connection.reject("The helper is busy; try again")
-                }
-                self?.releaseConnection()
+            let peer = PeerCredentials.of(socket: client)
+            let privileged = peer.map(isPrivileged) ?? false
+            admit(IPCConnection(fd: client, peer: peer, limits: limits, logger: logger, warnings: warnings,
+                                handler: handler),
+                  privileged: privileged)
+        }
+    }
+
+    private func admit(_ connection: IPCConnection, privileged: Bool) {
+        let uid = connection.peer?.uid
+        lock.lock()
+        let capacity = limits.maxConcurrentConnections + max(0, limits.reservedPrivilegedConnections) +
+            limits.maxQueuedConnections
+        if stopped || servingGeneral + servingReserved + waiting.count >= capacity {
+            lock.unlock()
+            warnings.warn(logger, key: "connection overflow", "IPC: too many pending connections; dropping one")
+            close(connection.fd)
+            return
+        }
+        if !privileged, let uid, perUser[uid, default: 0] >= max(1, limits.maxConnectionsPerUser) {
+            lock.unlock()
+            warnings.warn(logger, key: "uid \(uid)",
+                          "IPC: uid \(uid) already has \(limits.maxConnectionsPerUser) connections open; refusing another")
+            connectionQueue.async { connection.reject(Self.busyMessage) }
+            return
+        }
+        if !privileged, let uid { perUser[uid, default: 0] += 1 }
+        waiting.append(Waiting(connection: connection, uid: uid, privileged: privileged,
+                               since: DispatchTime.now().uptimeNanoseconds))
+        let (start, expired) = takeStartable()
+        let stillWaiting = !waiting.isEmpty
+        lock.unlock()
+        dispatch(start, expired)
+        if stillWaiting {
+            // Answer clients that are still waiting when their time is up.
+            acceptQueue.asyncAfter(deadline: .now() + max(limits.timeout, 0.001) + 0.01) { [weak self] in
+                self?.pump()
             }
         }
     }
 
-    private func reserveConnection() -> Bool {
+    /// Re-checks the waiting list (free slots, expired waits).
+    private func pump() {
         lock.lock()
-        defer { lock.unlock() }
-        guard activeConnections < limits.maxConcurrentConnections + limits.maxQueuedConnections else { return false }
-        activeConnections += 1
-        return true
+        let (start, expired) = takeStartable()
+        lock.unlock()
+        dispatch(start, expired)
     }
 
-    private func releaseConnection() {
+    /// Picks waiting connections that can start now (oldest first) and those that waited too
+    /// long. Must be called with `lock` held.
+    private func takeStartable() -> (start: [(Waiting, Slot)], expired: [Waiting]) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        let maxWait = UInt64(max(limits.timeout, 0.001) * 1e9)
+        var start: [(Waiting, Slot)] = []
+        var expired: [Waiting] = []
+        var remaining: [Waiting] = []
+        for entry in waiting {
+            if servingGeneral < limits.maxConcurrentConnections {
+                servingGeneral += 1
+                start.append((entry, .general))
+            } else if entry.privileged, servingReserved < limits.reservedPrivilegedConnections {
+                servingReserved += 1
+                start.append((entry, .reserved))
+            } else if now >= entry.since + maxWait {
+                expired.append(entry)
+                if !entry.privileged, let uid = entry.uid { releaseUser(uid) }
+            } else {
+                remaining.append(entry)
+            }
+        }
+        waiting = remaining
+        return (start, expired)
+    }
+
+    private func dispatch(_ start: [(Waiting, Slot)], _ expired: [Waiting]) {
+        for (entry, slot) in start {
+            connectionQueue.async { [weak self] in
+                entry.connection.serve()
+                self?.finished(entry, slot: slot)
+            }
+        }
+        for entry in expired {
+            connectionQueue.async { entry.connection.reject(Self.busyMessage) }
+        }
+    }
+
+    private func finished(_ entry: Waiting, slot: Slot) {
         lock.lock()
-        activeConnections -= 1
+        switch slot {
+        case .general: servingGeneral -= 1
+        case .reserved: servingReserved -= 1
+        }
+        if !entry.privileged, let uid = entry.uid { releaseUser(uid) }
+        let (start, expired) = takeStartable()
         lock.unlock()
+        dispatch(start, expired)
+    }
+
+    /// Must be called with `lock` held.
+    private func releaseUser(_ uid: uid_t) {
+        let remaining = (perUser[uid] ?? 1) - 1
+        perUser[uid] = remaining > 0 ? remaining : nil
     }
 
     private func configureClientSocket(_ fd: Int32) {

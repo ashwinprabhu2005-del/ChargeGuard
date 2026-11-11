@@ -47,4 +47,18 @@ final class HelperLogger: @unchecked Sendable {
         // DateFormatter is used under the lock, so a single instance is safe to share.
         sink("\(formatter.string(from: Date())) \(level.padded) \(message)")
     }
+
+    /// Timestamps follow a new system time zone (call after `NSTimeZone.resetSystemTimeZone()`).
+    func timeZoneDidChange() {
+        lock.lock()
+        formatter.timeZone = TimeZone.current
+        lock.unlock()
+    }
+
+    /// Runs `body` while no line is being written (used to swap the log file underneath).
+    func withOutputPaused<T>(_ body: () throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body()
+    }
 }

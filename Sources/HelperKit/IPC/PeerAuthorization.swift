@@ -51,8 +51,45 @@ struct AdminGroupAuthorizer: PeerAuthorizing {
     }
 }
 
+/// Caches another authorizer's answers per uid for a short time. Used for the IPC server's
+/// reserved-slot check, which runs for every accepted connection (membership lookups go to
+/// opendirectoryd); request authorisation itself always asks the base authorizer.
+final class CachingAuthorizer: PeerAuthorizing, @unchecked Sendable {
+    private let base: PeerAuthorizing
+    private let ttl: TimeInterval
+    private let lock = NSLock()
+    private var cache: [uid_t: (answer: Bool, at: UInt64)] = [:]
+
+    init(_ base: PeerAuthorizing, ttl: TimeInterval = 60) {
+        self.base = base
+        self.ttl = ttl
+    }
+
+    func mayMutate(_ peer: PeerCredentials) -> Bool {
+        let now = DispatchTime.now().uptimeNanoseconds
+        let maxAge = UInt64(max(ttl, 0) * 1e9)
+        lock.lock()
+        if let entry = cache[peer.uid], now - entry.at < maxAge {
+            lock.unlock()
+            return entry.answer
+        }
+        lock.unlock()
+        let answer = base.mayMutate(peer)
+        lock.lock()
+        if cache.count >= 256 { cache.removeAll() }
+        cache[peer.uid] = (answer, now)
+        lock.unlock()
+        return answer
+    }
+}
+
 /// Group membership lookups that also cover nested groups and directory-service accounts.
 enum GroupMembership {
+    /// gid of `admin` on every macOS installation.
+    static let adminGroupID: gid_t = 80
+    /// Largest buffer offered to the `get*_r` lookups (doubling from 16 KB on ERANGE).
+    static let maxLookupBuffer = 1024 * 1024
+
     static func isMember(uid: uid_t, ofGroupNamed name: String) -> Bool {
         guard let gid = groupID(named: name) else { return false }
         if let answer = MembershipAPI.isMember(uid: uid, gid: gid) { return answer }
@@ -60,37 +97,58 @@ enum GroupMembership {
     }
 
     static func groupID(named name: String) -> gid_t? {
-        var entry = group()
-        var result: UnsafeMutablePointer<group>?
-        var buffer = [CChar](repeating: 0, count: 16 * 1024)
-        let rc = buffer.withUnsafeMutableBufferPointer { buf in
-            getgrnam_r(name, &entry, buf.baseAddress, buf.count, &result)
+        let gid: gid_t? = withGrowingBuffer { buffer, size in
+            var entry = group()
+            var result: UnsafeMutablePointer<group>?
+            let rc = getgrnam_r(name, &entry, buffer, size, &result)
+            return (rc, result == nil ? nil : entry.gr_gid)
         }
-        guard rc == 0, result != nil else { return nil }
-        return entry.gr_gid
+        if let gid { return gid }
+        // A lookup failure (e.g. a huge directory-bound member list) must not lock every
+        // administrator out; `admin` is gid 80 on macOS.
+        return name == "admin" ? adminGroupID : nil
+    }
+
+    /// Calls a `getgrnam_r`-style function with a buffer that doubles on ERANGE, from
+    /// `initial` up to `limit` bytes. `body` returns the call's result code and the value
+    /// (extracted while the buffer is alive); nil on any other failure.
+    static func withGrowingBuffer<T>(initial: Int = 16 * 1024, limit: Int = GroupMembership.maxLookupBuffer,
+                                     _ body: (UnsafeMutablePointer<CChar>, Int) -> (rc: Int32, value: T?)) -> T? {
+        var size = max(initial, 64)
+        while size <= limit {
+            var buffer = [CChar](repeating: 0, count: size)
+            let (rc, value) = buffer.withUnsafeMutableBufferPointer { body($0.baseAddress!, $0.count) }
+            if rc == ERANGE {
+                size *= 2
+                continue
+            }
+            return rc == 0 ? value : nil
+        }
+        return nil
     }
 
     /// Primary group or supplementary groups from the user database (used only when the
     /// membership API cannot be resolved).
     private static func fallbackIsMember(uid: uid_t, gid: gid_t) -> Bool {
-        var account = passwd()
-        var result: UnsafeMutablePointer<passwd>?
-        var buffer = [CChar](repeating: 0, count: 16 * 1024)
-        return buffer.withUnsafeMutableBufferPointer { buf -> Bool in
-            guard getpwuid_r(uid, &account, buf.baseAddress, buf.count, &result) == 0, result != nil,
-                  let name = account.pw_name else { return false }
-            if account.pw_gid == gid { return true }
-            var count: Int32 = 64
-            while count <= 4096 {
-                var groups = [Int32](repeating: 0, count: Int(count))
-                var n = count
-                if getgrouplist(name, Int32(bitPattern: account.pw_gid), &groups, &n) != -1 {
-                    return groups.prefix(Int(n)).contains(Int32(bitPattern: gid))
-                }
-                count *= 4
-            }
-            return false
+        let account: (name: String, gid: gid_t)? = withGrowingBuffer { buffer, size in
+            var entry = passwd()
+            var result: UnsafeMutablePointer<passwd>?
+            let rc = getpwuid_r(uid, &entry, buffer, size, &result)
+            guard result != nil, let name = entry.pw_name else { return (rc, nil) }
+            return (rc, (String(cString: name), entry.pw_gid))
         }
+        guard let account else { return false }
+        if account.gid == gid { return true }
+        var count: Int32 = 64
+        while count <= 4096 {
+            var groups = [Int32](repeating: 0, count: Int(count))
+            var n = count
+            if getgrouplist(account.name, Int32(bitPattern: account.gid), &groups, &n) != -1 {
+                return groups.prefix(Int(n)).contains(Int32(bitPattern: gid))
+            }
+            count *= 4
+        }
+        return false
     }
 }
 

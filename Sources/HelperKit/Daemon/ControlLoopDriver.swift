@@ -1,9 +1,17 @@
 import Foundation
 import BatteryKit
+#if canImport(Darwin)
+import Darwin
+import notify
+#endif
 
 /// Everything that triggers evaluations: the periodic timer, macOS power-source change
-/// notifications and system sleep/wake. All callbacks are delivered on the engine's queue.
+/// notifications, system sleep/wake and time-zone changes. All callbacks are delivered on
+/// the engine's queue.
 final class ControlLoopDriver {
+    /// Posted by macOS when the system time zone changes (notify_keys.h).
+    static let timeZoneNotification = "com.apple.system.timezone"
+
     private let engine: HelperEngine
     private let interval: TimeInterval
     private let logger: HelperLogger
@@ -12,6 +20,7 @@ final class ControlLoopDriver {
     private var timer: DispatchSourceTimer?
     private var powerSourceMonitor: PowerSourceMonitor?
     private var sleepWakeMonitor: SleepWakeMonitor?
+    private var timeZoneToken: Int32?
 
     init(engine: HelperEngine, interval: TimeInterval, logger: HelperLogger, observesSystemEvents: Bool) {
         self.engine = engine
@@ -38,7 +47,22 @@ final class ControlLoopDriver {
         let sleepWake = SleepWakeMonitor(queue: engine.queue, logger: logger,
                                          willSleep: { [weak engine] in engine?.systemWillSleep() },
                                          didWake: { [weak engine] in engine?.systemDidWake() })
-        if sleepWake.start() { sleepWakeMonitor = sleepWake }
+        if sleepWake.start() {
+            sleepWakeMonitor = sleepWake
+        } else {
+            engine.sleepHandlingUnavailable()
+        }
+
+        var token: Int32 = 0
+        let status = notify_register_dispatch(Self.timeZoneNotification, &token, engine.queue) { [weak engine] _ in
+            engine?.timeZoneDidChange()
+        }
+        if status == 0 {
+            timeZoneToken = token
+        } else {
+            logger.warn("could not watch for time-zone changes (notify status \(status)); schedules use the zone " +
+                        "from startup until the helper restarts")
+        }
     }
 
     func stop() {
@@ -48,5 +72,7 @@ final class ControlLoopDriver {
         powerSourceMonitor = nil
         sleepWakeMonitor?.stop()
         sleepWakeMonitor = nil
+        if let timeZoneToken { notify_cancel(timeZoneToken) }
+        timeZoneToken = nil
     }
 }
