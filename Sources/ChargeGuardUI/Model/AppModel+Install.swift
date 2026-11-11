@@ -93,7 +93,10 @@ extension AppModel {
         lastError = nil
 
         // The helper restores macOS defaults (charging + adapter on, LED system) when launchd
-        // stops it, so the uninstall script does not need any extra hardware step.
+        // stops it; the script then runs `chargeguard restore-defaults` itself, reads the
+        // values back, and removes nothing unless they are confirmed (its "failed:" line says
+        // what to do next). No bundle argument: the script uses the CLI of the bundle it runs
+        // from, which is the root-only staged copy verified against our cdhash.
         let outcome = await PrivilegedScriptRunner.run(
             bundlePath: Bundle.main.bundlePath, cdhash: cdhash, scriptName: Self.uninstallScriptName,
             passStagedBundle: false, arguments: [],

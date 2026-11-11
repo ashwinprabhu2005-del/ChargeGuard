@@ -48,9 +48,10 @@ limit is enforced even if you never open the app again.
 
 ChargeGuard detects at startup which charging controls your Mac's firmware offers. Recent
 firmware uses the keys `CHTE` (charging) and `CHIE` (adapter input); older Apple Silicon
-firmware uses `CH0B`/`CH0C` and `CH0I`. If neither set is present, ChargeGuard shows
-"Unsupported hardware" and leaves charging alone. Run `chargeguard smc` to see what your Mac
-has.
+firmware uses `CH0B`/`CH0C` and `CH0I`. Each key must also have the expected size and type
+and be writable. If no usable set is present, ChargeGuard shows "Unsupported hardware" with the
+reason (for example that the firmware turned `CHTE` into an empty placeholder, as is reported
+for macOS 26.7 / 27) and leaves charging alone. Run `chargeguard smc` to see what your Mac has.
 
 ## 3. Installing
 
@@ -89,6 +90,10 @@ contains and offers to update it (the same steps as above).
 next to Battery Health and switch off Optimized Battery Charging. macOS's own schedule
 otherwise holds the battery at 80% at times and releases it at others, which works against a
 fixed limit and makes ChargeGuard's behaviour hard to follow.
+
+**Leave the macOS Charge Limit at 100%.** macOS 26.4 and later have their own Charge Limit
+in System Settings › Battery. ChargeGuard reads it (`pmset -g battlimit`); while it is below
+100%, Top Up and calibration are refused because macOS would stop them short of full.
 
 **Run one battery manager at a time.** If AlDente (or another charge limiter) is installed,
 quit it and disable or remove its helper. Both tools would write the same SMC controls and keep
@@ -385,7 +390,12 @@ charging control present (`CHIE`/`CH0I`, `CHTE`/`CH0B`/`CH0C`, `ACLC`) and reads
 The uninstaller removes nothing unless charging and the adapter input read back as enabled.
 
 **Validated installation.** The installer only accepts a `.app` bundle whose helper and CLI
-carry the expected code-signing identifiers. The helper and CLI are signed with the hardened
+carry the expected code-signing identifiers. With the ad-hoc signature of a local build this is
+a sanity check, not proof of origin (anyone can sign ad hoc with any identifier); a Developer ID
+signature pinned to a Team ID would be the real check. To narrow the gap, the app copies its
+whole bundle into a root-only temporary folder, verifies the copy against the code hash of the
+running app, and runs the script from that copy; it also warns before asking for the password
+when the bundle is writable by a non-root user. The helper and CLI are signed with the hardened
 runtime. The installer writes the LaunchDaemon definition itself, so a modified bundle cannot
 change what launchd runs as root. It works on root-owned copies so the files cannot be swapped
 during installation.
@@ -396,7 +406,9 @@ battery and sensors without writing anything, which is how development and testi
 ## 10. Uninstalling
 
 **From the app:** Settings › Remove Helper. Charging returns to normal macOS behaviour
-immediately. Then quit ChargeGuard and move it to the Trash.
+immediately. Choose **Remove Helper & Data** to also delete settings, history and logs; the app
+reads back that charging and the adapter are enabled before it deletes them. Then quit
+ChargeGuard and move it to the Trash.
 
 **From Terminal:**
 

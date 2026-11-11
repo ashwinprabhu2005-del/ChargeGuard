@@ -55,6 +55,17 @@ struct ScheduleEditorSheet: View {
                     }
                     if entry.action.usesValue { valueStepper }
                 }
+                Section {
+                    Toggle(isOn: $entry.runIfMissed) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Run if missed")
+                            Text("If the Mac is asleep or off at this time, run when it wakes — up to \(catchUpHours) hours late.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
             }
             .formStyle(.grouped)
             .scrollDisabled(true)
@@ -129,6 +140,8 @@ struct ScheduleEditorSheet: View {
 
     // MARK: Values
 
+    private var catchUpHours: Int { Int((ScheduleEntry.catchUpWindow / 3600).rounded()) }
+
     /// Trimmed name, "every day" stored as an empty set, values clamped.
     private var normalized: ScheduleEntry {
         var e = entry
@@ -160,5 +173,13 @@ struct ScheduleEditorSheet: View {
             get: { min(max(entry.value, range.lowerBound), range.upperBound) },
             set: { entry.value = $0 }
         )
+    }
+}
+
+/// The editor sheet for an existing entry, for offscreen snapshots (`ui-snapshots`).
+public enum ScheduleEditorSnapshot {
+    @MainActor
+    public static func view(entry: ScheduleEntry) -> some View {
+        ScheduleEditorSheet(draft: ScheduleDraft(entry: entry, isNew: false), onSave: { _ in }, onCancel: {})
     }
 }

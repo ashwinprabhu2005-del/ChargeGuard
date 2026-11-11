@@ -206,7 +206,7 @@ public struct OnboardingView: View {
             }
             HStack(alignment: .center, spacing: 10) {
                 Image(systemName: "lightbulb.fill").foregroundStyle(.yellow)
-                Text("Turn off macOS's Optimized Battery Charging. It works on its own schedule and can hold the battery at a different level than your limit.")
+                Text("Turn off macOS's Optimized Battery Charging. It works on its own schedule and can hold the battery at a different level than your limit. On macOS 26.4 and later, also leave the macOS Charge Limit at 100%.")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

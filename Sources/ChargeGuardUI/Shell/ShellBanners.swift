@@ -13,6 +13,11 @@ struct ShellBanners: View {
         VStack(spacing: 8) {
             if showHelper { helperBanner }
             if showConflict { ShellConflictNotice(model: model) }
+            if showHelper, let limit = model.systemChargeLimitBelowFull {
+                ShellCompactNote(symbol: "exclamationmark.triangle", tint: .orange,
+                                 text: "macOS Charge Limit is \(limit)% — set it to 100% in System Settings › Battery.")
+                    .help("macOS stops charging at its own limit whatever ChargeGuard decides, so Top Up and calibration can’t charge to full.")
+            }
             if showErrors { ShellErrorBanner(model: model) }
         }
     }

@@ -99,7 +99,7 @@ enum SettingCommands {
         synopsis: "sleep [continue|stop|prevent]",
         summary: "Choose what happens to charging when the Mac sleeps",
         details: """
-          continue  keep the current charging state (may overshoot the limit slightly)
+          continue  keep the current charging state (a long sleep can charge past the limit)
           stop      stop charging right before sleep; resume after wake if needed
           prevent   keep the Mac from idle-sleeping until the limit is reached
                     (closing the lid still sleeps the Mac)

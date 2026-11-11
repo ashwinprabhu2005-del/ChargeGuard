@@ -5,8 +5,10 @@ import Foundation
 struct ErrorRegistry {
     enum Source: Int, CaseIterable, Comparable {
         /// `conflict`: another program changed the charging/adapter keys recently.
+        /// `progress`: a discharge or calibration was ended automatically (e.g. the battery
+        /// level stopped moving); shown for a while so the user learns why it stopped.
         /// `sleep`: sleep/wake notifications are unavailable.
-        case hardware, conflict, sleep, powerAssertion, lowPowerMode, persistence, history, healthLog
+        case hardware, conflict, progress, sleep, powerAssertion, lowPowerMode, persistence, history, healthLog
 
         static func < (lhs: Source, rhs: Source) -> Bool { lhs.rawValue < rhs.rawValue }
     }

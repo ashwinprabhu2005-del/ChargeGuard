@@ -77,6 +77,8 @@ final class HelperEngine: HelperRequestHandling {
     var evaluationPending = false
     var sleepPhase = SleepPhase.awake
     var evaluationsWhileAsleep = 0
+    /// Why the latest discharge/calibration was ended automatically (see `updateProgressNotice`).
+    var progressNotice: (message: String, at: Date)?
 
     init(environment: HelperEnvironment, persistence: HelperPersistence, config: ChargeConfig,
          state: ControllerState, queue: DispatchQueue? = nil) {
@@ -167,7 +169,13 @@ final class HelperEngine: HelperRequestHandling {
         onQueue {
             guard !isStopped else { return true }
             isStopped = true
-            guard isRunning else { return true }
+            guard isRunning else {
+                // Stopped before the first evaluation (e.g. SIGTERM during startup). This
+                // instance has written nothing yet, but a previous instance that crashed or
+                // was killed may have left the adapter disabled: restoring is idempotent.
+                logger.info("stopping before the first evaluation (\(reason)): restoring macOS defaults")
+                return actuator.restoreDefaults(state: &state)
+            }
             logger.info("shutting down (\(reason)): restoring macOS defaults")
             let restored = actuator.restoreDefaults(state: &state)
             if env.assertion.isHeld {
@@ -248,6 +256,7 @@ final class HelperEngine: HelperRequestHandling {
                                      attributeExternalChanges: !sleepSafe)
         updateError(.hardware, outcome.errorSummary)
         updateError(.conflict, actuator.conflictWarning(now: now))
+        updateProgressNotice(decision.events, now: now)
         updatePowerAssertion(for: decision)
         lowPower.update(config: config, reading: reading, policy: env.policy, state: &state, now: now)
         updateError(.lowPowerMode, lowPower.lastError)
@@ -383,6 +392,33 @@ final class HelperEngine: HelperRequestHandling {
             lastError: errors.summary,
             startedAt: startedAt,
             updatedAt: now)
+    }
+
+    /// How long the reason for an automatically ended discharge/calibration stays in
+    /// `lastError` (it also clears as soon as a new discharge or calibration starts).
+    static let progressNoticeDuration: TimeInterval = 60 * 60
+
+    /// A discharge that ChargeCore ended because the level stopped dropping, or a calibration
+    /// it cancelled, otherwise looks like a normal finish in the status (only the mode changes).
+    /// Only evaluation events count: cancellations by a command are the user's own doing.
+    func updateProgressNotice(_ events: [ControlEvent], now: Date) {
+        for event in events {
+            switch event {
+            case .dischargeStalled:
+                progressNotice = ("\(event); the power adapter is on again. Another battery tool may be " +
+                                  "re-enabling the adapter.", now)
+            case .calibrationCancelled:
+                progressNotice = ("\(event)", now)
+            default:
+                break
+            }
+        }
+        if let notice = progressNotice,
+           state.dischargeActive || state.calibration != nil
+            || now < notice.at || now.timeIntervalSince(notice.at) >= Self.progressNoticeDuration {
+            progressNotice = nil
+        }
+        updateError(.progress, progressNotice?.message)
     }
 
     /// Records a subsystem error (or its recovery), logging only on change so a persistent

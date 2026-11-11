@@ -127,7 +127,7 @@ fileprivate extension SleepBehavior {
 
     var sleepPageSummary: String {
         switch self {
-        case .continueAsBefore: return "Simplest. May overshoot the limit slightly."
+        case .continueAsBefore: return "Simplest. Can charge past the limit while asleep."
         case .stopChargingBeforeSleep: return "The limit is never passed during sleep."
         case .preventSleepUntilLimit: return "Most precise. Idle sleep waits for the limit."
         }

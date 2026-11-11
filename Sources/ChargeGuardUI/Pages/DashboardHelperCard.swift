@@ -66,6 +66,10 @@ struct DashboardHelperCard: View {
                 row("Updated") { Text("\(s.updatedAt, style: .relative) ago") }
             }
             .font(.callout)
+            if let limit = s.reading?.systemChargeLimit, limit < 100 {
+                CGNoteBox("macOS Charge Limit is \(limit)% — set it to 100% in System Settings › Battery so Top Up and calibration can charge to full.",
+                          symbol: "exclamationmark.triangle.fill", tint: .orange)
+            }
             if let error = s.lastError, !error.isEmpty {
                 CGNoteBox(error, symbol: "exclamationmark.triangle.fill", tint: .red)
             }

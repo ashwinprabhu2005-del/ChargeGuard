@@ -31,6 +31,14 @@ final class HelperPersistence {
     func loadConfig() -> ChargeConfig {
         let (value, outcome) = configStore.load(default: ChargeConfig())
         report(outcome, file: "config.json")
+        if outcome == .loaded, let data = FileManager.default.contents(atPath: paths.configPath) {
+            // Schedules decode one by one; entries this version cannot read are dropped.
+            let skipped = ChargeConfig.undecodableScheduleCount(in: data, decoder: JSONFileStore<ChargeConfig>.decoder)
+            if skipped > 0 {
+                logger.warn("config.json: ignored \(skipped) schedule \(skipped == 1 ? "entry" : "entries") " +
+                            "this version cannot read; they are removed the next time the config is saved")
+            }
+        }
         let config = value.validated()
         if outcome != .loaded { trySave { try self.configStore.save(config) } }
         return config

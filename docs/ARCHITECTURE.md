@@ -71,10 +71,24 @@ Priority order inside `evaluate` (first match wins):
    Target = max(L, dischargeFloor). If p > target: adapter disabled, charging disabled, mode
    `.discharging`, preventIdleSleep = config.preventSleepDuringDischarge. If p <= target: end
    discharge (event `.dischargeFinished`), fall through to normal logic this same evaluation.
+   - Lid closed (`reading.lidClosed`, AppleClamshellState): the discharge is PAUSED, not ended —
+     adapter on, charging off, no wake assertion, flags kept, message "Discharge paused while
+     the lid is closed …" (cutting the adapter would sleep a Mac in clamshell mode). Automatic
+     discharge never starts with the lid closed. Calibration discharge steps pause the same way.
+   - Progress watchdog (`ProgressWatchdog`, `state.progressWatch`, checkpointed ≈ once a
+     minute): after 90 min of supervised time without the level moving in the expected
+     direction, a discharge ends (adapter on, `automaticDischargeSuppressed`, event
+     `.dischargeStalled(p)`) and a calibration charge/discharge step is cancelled with a reason.
+     Gaps > 5 min (sleep, helper downtime), backwards clock jumps and deliberate pauses (lid,
+     heat, unplugged, macOS Charge Limit) restart the watch.
 6. Paused (`pauseChargingUntil > now`) → charging disabled, mode `.paused`. When expired, clear
    it and emit `.pauseEnded`.
-7. Not plugged in → mode `.onBattery`; keep charging "enabled" (no point inhibiting), adapter
-   enabled; reset sailingHold if p < sailing lower bound. (Do not touch holds otherwise.)
+7. Not plugged in → mode `.onBattery`, adapter enabled. Charging stays INHIBITED when L < 100
+   and p >= L, or inside the sailing band (`LimitRule.holdsChargingOnBattery`), so plugging in
+   while the Mac sleeps cannot charge past the limit; otherwise enabled. Reset sailingHold if
+   p < sailing lower bound. (Do not touch holds otherwise.) The plug reading is trusted only
+   when the live CHIE value reads enabled (`reading.adapterInputDisabled == false`; the applied
+   state is the fallback when it is unknown), and AC-W counts as attached only when > 0.
 8. Heat protection: if `config.heatProtection` and temp >= maxTemperatureC → heatHold = true;
    while heatHold, charging disabled, mode `.heatProtection`; heatHold clears when
    temp <= maxTemperatureC - 2 (hysteresis). Emit start/end events.
@@ -124,7 +138,10 @@ message. Sets calibration = CalibrationState(step: .chargeToFull, …), clears t
 Each transition emits `.calibrationStepChanged(newStep)`. `cancelCalibration` clears it.
 
 ### Commands (`apply`)
-- startTopUp: topUp=true, clear discharge, clear pause, clear debounce. Reject if control off.
+- startTopUp: topUp=true, clear discharge, clear pause, clear debounce. Reject if control off,
+  or while the macOS Charge Limit (`reading.systemChargeLimit`, from `pmset -g battlimit`,
+  macOS 26.4+) is below 100 — macOS would stop it short of full. startCalibration likewise. A
+  running Top Up / calibration charge step shows the fix and stops keeping the Mac awake.
 - stopTopUp: topUp=false.
 - startDischarge: reject if !supportsDischarge or control off or p <= target; else
   dischargeActive=true, isAutomatic=false, clear topUp.
@@ -141,16 +158,32 @@ Each transition emits `.calibrationStepChanged(newStep)`. `cancelCalibration` cl
 - reapply: no state change (helper re-applies hardware).
 
 ### Sleep decision
-`sleepDecision`: compute evaluate(); then FORCE adapterEnabled = true (no discharge while
-asleep). If the decision was discharging, also force chargingEnabled = false (we are above the
-limit). If sleepBehavior == .stopChargingBeforeSleep and control enabled → chargingEnabled =
-false. If ledOffWhileSleeping and ledMode != .system → led = .off. preventIdleSleep = false.
+`sleepDecision` (`OutputPolicy.sleepAdjusted`): compute evaluate(); then FORCE adapterEnabled =
+true (no discharge while asleep). If the decision was discharging, also force chargingEnabled =
+false (we are above the limit). If sleepBehavior == .stopChargingBeforeSleep and control
+enabled → chargingEnabled = false. Whatever the sleepBehavior, while control is enabled with
+L < 100 and p >= L → chargingEnabled = false, except during Top Up or calibration (invariant:
+never charge past the limit while asleep). With `.continueAsBefore`, charging below the limit
+stays on, so a long sleep can still charge up to 100% (the explanation says so). If
+ledOffWhileSleeping and ledMode != .system → led = .off. preventIdleSleep = false.
 Calibration/discharge flags remain set so they resume after wake.
 
 ### Schedules
-`dueSchedules`: for each enabled entry where (weekdays empty or contains calendar weekday) and
-hour/minute match `now` and `lastScheduleFire[id]` is nil or older than 90 s → due; set
-lastScheduleFire[id] = now. Prune lastScheduleFire keys of deleted entries.
+`dueSchedules` (`ScheduleEvaluator`): `lastScheduleFire` is keyed by `fireKey` = entry id +
+hour:minute + weekdays, so editing an entry's time/days makes it a new key. Keys of deleted,
+disabled or edited entries are pruned (old id-only keys are dropped without firing). For each
+enabled entry, take its most recent scheduled occurrence at or before `now` (calendar in the
+current time zone; looks back one day):
+- first sighting of a key (new, edited, re-enabled, or a stored time in the future after a
+  clock change) → due only if the occurrence is < 60 s old; otherwise record `now` as the
+  baseline (never fire for a time that already passed);
+- known key → due once per occurrence later than the stored time, if it is < 60 s late, or
+  < `ScheduleEntry.catchUpWindow` (2 h) late when `entry.runIfMissed` (default true; decoded as
+  true from older files). This catches up runs missed while asleep or off.
+Due entries are returned in scheduled order (list order within a minute); the stored time is
+set to `now`. DST: a time in the repeated hour runs once; one in the skipped hour runs right
+after the gap (tests in AutomationTests). Schedules decode element by element
+(`LossyScheduleList`): an undecodable entry is skipped, the helper logs the count on load.
 HelperKit maps ScheduleActionKind → HelperCommand (setLimit uses value, pauseCharging uses value).
 
 ### Low Power Mode target
@@ -165,33 +198,74 @@ onBatteryBelowThreshold → !pluggedIn && p <= lowPowerThreshold.
 - Main loop on a serial DispatchQueue: evaluate every 10 s, immediately on power-source change
   (BatteryKit.PowerSourceMonitor), on wake, on config/command. Also runs due schedules each
   evaluation (timer aligned to check at least every 30 s).
-- Actuation: only write when the decided value differs from what was applied (or on first run /
-  after wake / `reapply` → force write). After writing, read back and log mismatches. On write
-  error set `lastError` and retry next tick. LED: only write when ledMode != .system or when
-  switching back to system (write `.system` once).
+- Startup: the SMC is opened and the control keys probed with up to 5 attempts 1 s apart while
+  AppleSMC cannot be opened or a key lookup fails transiently (`SMCStartup`); absent keys and
+  firmware placeholders are definite. Capabilities are then fixed for the process lifetime and
+  logged with model, firmware (`system-firmware-version`), OS and key formats. A key counts only
+  with the exact size/type and the writable bit (`ControlKeySpec`); otherwise
+  `capabilities.unsupportedReason` explains why. The first evaluation is forced.
+- Actuation (`HardwareActuator`): only write when the decided value differs from what was
+  applied (or on first run / after wake / `reapply` → force write). Every write is read back; a
+  mismatch counts as a failed write (value marked unknown, error in `lastError`, retried next
+  pass). Order: re-enable the adapter first; when a discharge starts, inhibit charging first
+  and cut the adapter last. Non-forced passes also READ CHTE and CHIE (and ACLC while a custom
+  colour is applied): a value that differs from what was applied was changed by another
+  program; it is logged, corrected and recorded (`ConflictTracker`, `lastError` "Another
+  program changed the … setting", naming AlDente when its plist exists; clears after 10 quiet
+  minutes). After 3 disagreements in 10 min a key is re-applied at most every 5 min — except
+  re-enabling the adapter, which is never postponed. Differences found around sleep are
+  corrected without blame. Status reports the live read-back values. LED: only write when
+  ledMode != .system or when switching back to system (write `.system` once); on
+  startup/reapply/reset, or while the owner is unknown, a colour ChargeGuard did not set is
+  handed back (0x00) once.
+- A discharge or calibration that ChargeCore ended by itself (`.dischargeStalled`, an
+  evaluation's `.calibrationCancelled`) is shown in `lastError` for 1 h, or until a new
+  discharge/calibration starts.
 - Power assertions: IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep)
   while decision.preventIdleSleep; release otherwise.
 - Sleep: IORegisterForSystemPower. On kIOMessageCanSystemSleep → IOAllowPowerChange. On
-  kIOMessageSystemWillSleep → apply `sleepDecision` synchronously (writes), then
-  IOAllowPowerChange. On kIOMessageSystemHasPoweredOn → force re-apply + evaluate.
-- Low Power Mode: when the target differs from current (`ProcessInfo.isLowPowerModeEnabled` or
-  `pmset -g` parse) run `/usr/bin/pmset -a lowpowermode 0|1` (onBatteryOnly may use `-b 1 -c 0`
-  once). Only when policy != unmanaged. Never in dry-run.
+  kIOMessageSystemWillSleep → FIRST `ensureAdapterEnabled` (read, then write + read back with
+  short pauses for up to 5 s), then apply `sleepDecision` synchronously (writes), persist, then
+  IOAllowPowerChange. Sleep phase awake / asleep / darkWake: between WillSleep and the wake,
+  and during a maintenance dark wake (IOPMrootDomain "System Capabilities" without the
+  graphics bit 0x02), every evaluation uses the sleep decision with the adapter on and no
+  power assertion. A full wake (kIOMessageSystemHasPoweredOn, or a dark wake promoted to full,
+  noticed by timer polling; fallback after 6 evaluations without a wake notification) forces
+  re-apply + evaluate; going back to sleep from a dark wake writes only differences.
+- Low Power Mode: managed per power source. When the target differs from the current
+  per-source values (`pmset -g custom`, read-only) run `/usr/bin/pmset -b|-c lowpowermode 0|1`
+  only for the profiles that differ (`-a` when both get the same value). Before the first
+  change the user's own values are saved to `lowpowermode-baseline.json`; they are restored
+  when the policy becomes unmanaged, on reset, and when the helper stops. Only when policy !=
+  unmanaged. Never in dry-run. LPM is independent of the charge-control master switch.
 - History: append a `HistorySample.csvLine` every 120 s to history.csv (if historyEnabled);
   trim to the last 14 days on startup and once a day. Health log: once per day append
   `date,cycleCount,maxCapacitymAh,designCapacitymAh,healthPercent` to health.csv.
 - IPC server: AF_UNIX socket at `CGConstants.socketPath`, unlink stale socket at start, chmod
   0666, accept on a background queue, per-connection read with 5 s timeout and size limit, one
-  request → one response → close. Peer check via getpeereid(): reads (ping/getStatus/getHistory)
+  request → one response → close. The response is written non-blocking with poll() against
+  one overall deadline (a slow reader cannot hold a slot). Slots are reserved for privileged
+  peers (root/admin, cached 60 s), unprivileged peers are capped at 4 connections per uid, and
+  a FIFO waiting list is answered "busy" after the timeout. ping/getStatus are served from a
+  lock-protected status snapshot (never wait for the control queue); getHistory runs on a
+  separate serial queue with a parsed-samples cache keyed by dev/inode/size/mtime. Peer check via getpeereid(): reads (ping/getStatus/getHistory)
   allowed for anyone; mutating requests (setConfig/command/resetDefaults) require uid 0 or
   membership in group `admin` (use getgrouplist / mbr_check_membership). Respond
   `HelperResponse.failure("…")` on errors. Reject protocolVersion > ours.
 - Status: build `HelperStatus` after each evaluation (mode, message, applied values, reading,
   capabilities, config, state, lastError, dryRun, sleepPrevented, lowPowerModeEnabled).
-- Signals: SIGTERM/SIGINT/SIGHUP via DispatchSourceSignal → restoreDefaults, release
-  assertions, remove socket, exit 0.
+- Signals: SIGTERM/SIGINT/SIGHUP via DispatchSourceSignal (on the control queue) →
+  restoreDefaults (adapter, then charging, each verified and retried for up to 5 s), restore
+  the user's Low Power Mode values, release assertions, remove socket. Exit 0, or 1 (logged
+  loudly) when the defaults could not be confirmed. A stop before the first evaluation still
+  restores (idempotent; a crashed predecessor may have left the adapter off). Worst case the
+  control queue is busy with a pmset call (10 s timeout + 2 s) first — within ExitTimeOut 30.
 - Logging: timestamped lines to stderr (launchd redirects to helper.log) — events, writes,
-  errors; verbose mode logs every evaluation. Keep it terse.
+  errors; verbose mode logs every evaluation. Keep it terse. IPC warnings are rate-limited
+  per uid (5 per minute, then one "suppressed N" line). The helper rotates helper.log itself at
+  10 MB keeping 3 old files (checked every 60 s, only when stderr is that file).
+- Time zone: the schedule calendar is built on every use; the com.apple.system.timezone
+  notification resets the system time zone and the logger's formatter.
 - `--dry-run` uses ChargingHardware(dryRun: true) — reads real SMC/battery, logs intended writes.
 - `--run-seconds N` exits after N seconds (for tests).
 
@@ -201,7 +275,7 @@ onBatteryBelowThreshold → !pluggedIn && p <= lowPowerThreshold.
   overlay glyph for mode (bolt charging, pause at limit, minus discharging, flame heat, sailboat
   sailing), optional "78%" text, optional power/temperature/time text. Template image when
   monochrome. Click → NSPopover with `PopoverView`; right-click → menu (Open ChargeGuard, Top
-  Up, Discharge, Pause/Resume, Quit).
+  Up, Discharge, Pause/Resume, "Charge Limit ▸" presets submenu, "Hold at X%", Quit).
 - PopoverView: like a compact control center: "Limit: 80%" pill, Discharge (−) and Top Up (+)
   pill buttons (active state highlighted while running), dashboard button (opens main window),
   limit slider 20…100 (step 1, commits on release), preset chips, status line (mode colour dot +
@@ -212,7 +286,7 @@ onBatteryBelowThreshold → !pluggedIn && p <= lowPowerThreshold.
   "Battery Care": Charge Control, Sleep Behavior, Energy Use; "Automations": Schedule,
   Shortcuts; "Appearance": Popover, Menubar, Other. Sidebar bottom bar: power button (master
   enable toggle, coloured when on), help (?), settings (gear). NO paywall, NO "Pro" anywhere —
-  every feature is free. Footer of Settings: "ChargeGuard 1.0 — free & open".
+  every feature is free. Footer of Settings: "ChargeGuard <CGConstants.appVersion> — free & open".
 - Pages (content summary):
   - Dashboard: big battery ring/gauge with %, mode chip + message, limit indicator; stat tiles
     (health %, cycle count / design cycles, temperature, power flow adapter→system→battery,
@@ -244,8 +318,9 @@ onBatteryBelowThreshold → !pluggedIn && p <= lowPowerThreshold.
     discharge, stop, pause N, resume, enable, disable, calibrate, led <mode>, history, smc).
   - Popover: toggles for every popover* pref + preset editor (edit list of 3–6 values) + live
     preview of PopoverView.
-  - Menubar: style picker (with rendered previews), toggles for glyph/power/temp/time/colourful/
-    hardware percent, live preview.
+  - Menubar: style picker (with rendered previews), toggles for glyph/power/temp/time/colourful,
+    live preview. The menu bar follows the Other page's "Show Hardware Percentage" (a row points
+    there); Charge Control has "Decide Using Hardware Percentage".
   - Other: Hardware Battery Percentage toggle (display), Show Dock Icon, Reduce Transparency,
     Appearance Mode (System/Light/Dark circles), MagSafe LED card (LED Setting picker:
     System/Always Off/Always On(charge-aware); Indicate Charge Limit; Blink Orange during
@@ -266,9 +341,19 @@ onBatteryBelowThreshold → !pluggedIn && p <= lowPowerThreshold.
 - App Intents (AppIntents framework) in ChargeGuardUI or ChargeGuardApp.
 - Launch at login: SMAppService.mainApp.register()/unregister(); fall back to a LaunchAgent
   plist in ~/Library/LaunchAgents only if SMAppService throws.
-- Helper install: `NSAppleScript("do shell script \"'<bundle>/Contents/Resources/install-helper.sh' '<bundle path>'\" with administrator privileges")`.
-  Uninstall: same with `uninstall-helper.sh`. After install, poll the socket for up to 10 s
-  (the script itself already waits until the helper answers a status request).
+- Helper install/uninstall (`PrivilegedScriptRunner`, `BundleIntegrity`): get the running app's
+  cdhash (csops CS_OPS_CDHASH) and check the bundle statically (strict + nested). Warn before
+  the password prompt when the bundle, key files or a parent dir is writable by a non-root
+  user. The `do shell script … with administrator privileges` command ditto's the whole bundle
+  into a root-only mktemp dir (/private/tmp/chargeguard-run.XXXXXX), verifies it with
+  `codesign --verify --deep --strict --arch <running> -R='cdhash H"…"'` (exit 4 on mismatch)
+  and runs `/bin/bash` on the staged script (install: with the staged bundle as argument;
+  uninstall: no argument, the script uses its own staged bundle's CLI). Exit 3 from the
+  installer means "installed, still starting": keep waiting up to 30 s; otherwise poll the
+  socket for up to 10 s. "Remove Helper & Data" uninstalls, reads CHTE/CHIE back read-only, and
+  runs `--purge` only when charging and the adapter read as enabled.
+- Notes: a banner/note while `status.reading.systemChargeLimit < 100` (popover, Dashboard and
+  Settings helper cards); `capabilities.unsupportedReason` in the Settings Helper card.
 - Debug file: JSON with app version, prefs, helper status, capabilities, battery snapshot,
   BatteryReader.rawProperties (stringified), last 200 lines of helper log, SMC charging keys.
 
@@ -322,6 +407,9 @@ It never writes without root or with --check.
 
 ## Testing commands
 - `swift build` (debug), `swift test`, `swift build -c release`.
+- `Tests/ChargeGuardUITests` runs `UISelfTest.run()` (also `ui-snapshots --selftest`) plus
+  small AppModel checks on preview models; `ui-snapshots --sync-e2e <helper>` is the dry-run
+  config-sync end-to-end check.
 - `Tests/PackagingTests` runs install-helper.sh / uninstall-helper.sh against a fake root in a
   temp dir (all system paths and launchctl/codesign/install/id rewritten to sandbox stubs; a
   guard fails the test if any line still names a real system path), plus the restore logic

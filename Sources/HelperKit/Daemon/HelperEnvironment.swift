@@ -39,7 +39,8 @@ struct HelperEnvironment {
     var calendar: Calendar { makeCalendar() }
 
     static func live(options: HelperOptions, logger: HelperLogger) -> HelperEnvironment {
-        let hardware = ChargingHardware(smc: SMC.shared, dryRun: options.dryRun) { message in
+        let smc = SMCStartup.open(logger: logger)
+        let hardware = ChargingHardware(smc: smc, dryRun: options.dryRun) { message in
             logger.info(message)
         }
         let assertion: PowerAssertionControlling = options.dryRun

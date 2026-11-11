@@ -93,7 +93,11 @@ struct SettingsHelperCard: View {
                        symbol: "testtube.2", tint: .purple)
             }
             if !model.capabilities.supportsChargeLimit && model.isHelperReady {
-                PBNote(text: "No supported charging keys were found on this Mac, so the charge limit can’t be enforced.",
+                PBNote(text: model.chargeLimitingUnavailableReason,
+                       symbol: "exclamationmark.triangle.fill", tint: .orange)
+            }
+            if let limit = model.systemChargeLimitBelowFull {
+                PBNote(text: "The macOS Charge Limit is \(limit)%. macOS stops charging there whatever ChargeGuard decides, so Top Up and calibration can’t charge to full. Set System Settings › Battery › Charge Limit to 100%.",
                        symbol: "exclamationmark.triangle.fill", tint: .orange)
             }
             if let helperError = model.helperStatus?.lastError, !helperError.isEmpty {

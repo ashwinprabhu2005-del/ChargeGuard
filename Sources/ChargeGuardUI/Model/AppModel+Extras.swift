@@ -231,3 +231,22 @@ extension AppModel {
     /// Stops timers and observers of a live model created for a check.
     public func stopForTesting() { stopImpl() }
 }
+
+// MARK: - macOS Charge Limit / hardware support
+
+extension AppModel {
+    /// The macOS Charge Limit (System Settings › Battery, macOS 26.4+) when it is below 100%:
+    /// macOS then stops charging there whatever ChargeGuard decides, and Top Up and
+    /// calibration are refused. nil when it is 100%, unknown or the helper is not connected.
+    var systemChargeLimitBelowFull: Int? {
+        guard let limit = helperStatus?.reading?.systemChargeLimit, limit < 100 else { return nil }
+        return limit
+    }
+
+    /// Why charge limiting is unavailable on this Mac, in the helper's words when it gave one.
+    var chargeLimitingUnavailableReason: String {
+        capabilities.unsupportedReason
+            ?? "No supported charging keys were found on this Mac, so the charge limit can’t be enforced."
+    }
+}
+

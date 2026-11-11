@@ -64,6 +64,9 @@ let package = Package(
         // CLI logic (restore-defaults) plus the install/uninstall scripts and the LaunchDaemon
         // plist, run against a fake root with stub launchctl/codesign (never the real system).
         .testTarget(name: "PackagingTests", dependencies: ["ChargeGuardCLI", "SMCKit", "ChargeGuardShared"]),
+        // App-side logic (config sync, time estimates, privileged-command building); the same
+        // checks `ui-snapshots --selftest` runs. Pure: preview models only, no helper or SMC.
+        .testTarget(name: "ChargeGuardUITests", dependencies: ["ChargeGuardUI", "ChargeGuardShared"]),
     ],
     swiftLanguageModes: [.v5]
 )

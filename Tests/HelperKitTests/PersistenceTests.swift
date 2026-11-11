@@ -29,6 +29,20 @@ final class PersistenceTests: XCTestCase {
         XCTAssertEqual(persistence.loadConfig(), config)
     }
 
+    func testUnreadableScheduleEntriesAreLoggedAndTheRestKept() throws {
+        var config = ChargeConfig()
+        config.schedules = [ScheduleEntry(hour: 7, minute: 0, action: .topUp, name: "Morning")]
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONFileStore<ChargeConfig>.encoder.encode(config))
+                                 as? [String: Any])
+        var schedules = try XCTUnwrap(json["schedules"] as? [[String: Any]])
+        schedules.append(["id": "not-a-uuid", "action": "warpDrive"])
+        json["schedules"] = schedules
+        try JSONSerialization.data(withJSONObject: json).write(to: URL(fileURLWithPath: dir.paths.configPath))
+
+        XCTAssertEqual(persistence.loadConfig().schedules.map(\.name), ["Morning"])
+        XCTAssertTrue(logs.contains("ignored 1 schedule entry this version cannot read"), logs.lines.joined(separator: "\n"))
+    }
+
     func testStateRoundtripKeepsDatesAndCalibration() throws {
         var state = ControllerState()
         state.dischargeActive = true

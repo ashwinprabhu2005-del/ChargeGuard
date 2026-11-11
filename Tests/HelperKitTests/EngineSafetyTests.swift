@@ -198,6 +198,38 @@ final class EngineSafetyTests: XCTestCase {
         XCTAssertTrue(h.logs.contains("no wake notification"))
     }
 
+    // MARK: Automatically ended discharge / calibration
+
+    func testStalledDischargeIsReportedUntilItExpires() {
+        let engine = h.start()
+        var stalled = h.policy.decision
+        stalled.events = [.dischargeStalled(85)]
+        h.policy.decision = stalled
+        engine.evaluate(.timer)
+        XCTAssertTrue(engine.status.lastError?.contains("Discharge stopped: the battery level stayed at 85%") ?? false,
+                      engine.status.lastError ?? "nil")
+        h.policy.decision.events = []
+        h.clock.advance(by: 30 * 60)
+        engine.evaluate(.timer)
+        XCTAssertNotNil(engine.status.lastError, "still shown half an hour later")
+        h.clock.advance(by: HelperEngine.progressNoticeDuration)
+        engine.evaluate(.timer)
+        XCTAssertNil(engine.status.lastError)
+    }
+
+    func testAutomaticCalibrationCancelClearsWhenANewDischargeStarts() {
+        let engine = h.start()
+        h.policy.decision.events = [.calibrationCancelled("the battery level stopped dropping at 40%")]
+        engine.evaluate(.timer)
+        XCTAssertEqual(engine.status.lastError, "Calibration cancelled: the battery level stopped dropping at 40%")
+        h.policy.decision.events = []
+        var state = ControllerState()
+        state.dischargeActive = true
+        engine.onQueue { engine.state = state }
+        engine.evaluate(.timer)
+        XCTAssertNil(engine.status.lastError)
+    }
+
     // MARK: Shutdown
 
     func testShutdownReportsDefaultsThatCouldNotBeRestored() {
@@ -207,6 +239,21 @@ final class EngineSafetyTests: XCTestCase {
         XCTAssertFalse(engine.shutdown(reason: "SIGTERM"))
         XCTAssertTrue(h.logs.contains("SHUTDOWN WITHOUT macOS DEFAULTS"))
         XCTAssertFalse(h.assertion.isHeld)
+    }
+
+    /// A SIGTERM that arrives before the first evaluation still restores the defaults: a
+    /// previous instance that crashed may have left the adapter disabled.
+    func testShutdownBeforeStartStillRestoresDefaults() {
+        let engine = HelperEngine(environment: h.environment(), persistence: h.persistence,
+                                  config: ChargeConfig(), state: ControllerState())
+        h.hardware.adapter = false
+        h.hardware.charging = false
+        XCTAssertTrue(engine.shutdown(reason: "SIGTERM"))
+        XCTAssertTrue(h.hardware.adapter)
+        XCTAssertTrue(h.hardware.charging)
+        XCTAssertTrue(h.logs.contains("stopping before the first evaluation"))
+        engine.start()
+        XCTAssertFalse(engine.isRunning, "a stopped engine never starts")
     }
 
     func testShutdownRetriesATransientAdapterFailure() {

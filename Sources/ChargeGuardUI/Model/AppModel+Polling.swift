@@ -57,7 +57,7 @@ extension AppModel {
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                Task { await self.refreshImpl() }
+                Task { await self.refreshImpl(background: true) }
             }
         }
         // Allow the system to batch wake-ups; precision does not matter here.

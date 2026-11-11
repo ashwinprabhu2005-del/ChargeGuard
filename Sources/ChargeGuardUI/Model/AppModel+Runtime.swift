@@ -34,6 +34,8 @@ final class AppModelRuntime {
     var windowVisible = false
     var refreshInFlight = false
     var refreshQueued = false
+    /// Priority for the queued rerun: user-visible if any coalesced request was.
+    var refreshQueuedUserInitiated = false
     var powerMonitor: PowerSourceMonitor?
     var observers: [NSObjectProtocol] = []
     var coalescedRefreshTask: Task<Void, Never>?

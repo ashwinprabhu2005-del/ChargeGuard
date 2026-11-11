@@ -127,6 +127,20 @@ MainActor.assumeIsolated {
             render(MainWindowView(model: model), size: NSSize(width: 760, height: 560), appearance: appearance,
                    to: outDir.appendingPathComponent(name + ".png"))
         }
+        if wanted("page-settings-systemlimit-\(tag)") {
+            let model = AppModel.preview()
+            model.helperStatus?.reading?.systemChargeLimit = 80
+            render(PageView(page: .settings, model: model).environment(\.colorScheme, appearance == .darkAqua ? .dark : .light),
+                   size: NSSize(width: 980, height: 1000), appearance: appearance,
+                   to: outDir.appendingPathComponent("page-settings-systemlimit-\(tag).png"))
+        }
+        if wanted("sheet-schedule-\(tag)") {
+            let entry = ScheduleEntry(weekdays: [2, 3, 4, 5, 6], hour: 7, minute: 30, action: .setLimit, value: 90,
+                                      name: "Before work")
+            render(ScheduleEditorSnapshot.view(entry: entry),
+                   size: NSSize(width: 480, height: 640), appearance: appearance,
+                   to: outDir.appendingPathComponent("sheet-schedule-\(tag).png"))
+        }
         if wanted("window-error-\(tag)") {
             let model = AppModel.preview()
             model.lastError = "Battery is already at or below 80%"
@@ -165,6 +179,12 @@ MainActor.assumeIsolated {
                 let m = AppModel.preview(mode: .charging, percent: 62, limit: 80)
                 m.prefs.popoverShowHealth = true
                 m.prefs.popoverShowAdapter = true
+                return m
+            }()),
+            ("systemlimit", {
+                // macOS 26.4+ Charge Limit below 100% (System Settings › Battery).
+                let m = AppModel.preview(mode: .limitReached, percent: 80, limit: 80)
+                m.helperStatus?.reading?.systemChargeLimit = 80
                 return m
             }()),
         ]

@@ -16,6 +16,13 @@
 # If a step fails after the old helper was stopped, the installed LaunchDaemon is started
 # again. If that is not possible, the charging controls are left at the macOS defaults.
 #
+# The signing-identifier check in step 1 is a sanity check, not proof of origin: an ad-hoc
+# signature can carry any identifier. Pinning a Developer ID Team ID would make it one. The
+# ChargeGuard app therefore never runs this script from its own (possibly user-writable)
+# bundle: it copies the bundle into a root-only temporary folder, verifies that copy against
+# the running app's code hash and runs the script from there, so "$RES" below may be a
+# temporary path such as /private/tmp/chargeguard-run.XXXXXX/ChargeGuard.app.
+#
 # Exit status: 0 installed and running, 1 installation failed, 2 invalid invocation or
 # bundle, 3 installed but the helper did not answer within START_TIMEOUT seconds.
 set -euo pipefail
@@ -271,9 +278,8 @@ for plist in "$LAUNCHD_DIR/com.apphousekitchen.aldente-pro.helper.plist" \
 done
 
 if [[ $answered -ne 1 ]]; then
-    info ""
-    info "The helper was installed but did not answer within $START_TIMEOUT seconds."
-    info "Check $LOG_DIR/helper.log for details."
+    printf '\nThe helper was installed but did not answer within %s seconds.\n' "$START_TIMEOUT" >&2
+    printf 'Check %s/helper.log for details.\n' "$LOG_DIR" >&2
     exit 3
 fi
 

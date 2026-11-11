@@ -50,22 +50,28 @@ extension AppModel {
 
     // MARK: Refresh
 
-    func refreshImpl() async {
+    /// - Parameter background: a timer poll nobody is waiting for; its helper request runs at
+    ///   utility QoS instead of user-initiated.
+    func refreshImpl(background: Bool = false) async {
         let rt = runtime
         // Coalesce overlapping refreshes: one runs, at most one more is queued behind it.
         if rt.refreshInFlight {
             rt.refreshQueued = true
+            if !background { rt.refreshQueuedUserInitiated = true }
             return
         }
         rt.refreshInFlight = true
+        var qos: DispatchQoS.QoSClass = background ? .utility : .userInitiated
         repeat {
             rt.refreshQueued = false
-            await refreshOnce()
+            await refreshOnce(qos: qos)
+            qos = rt.refreshQueuedUserInitiated ? .userInitiated : .utility
+            rt.refreshQueuedUserInitiated = false
         } while rt.refreshQueued
         rt.refreshInFlight = false
     }
 
-    private func refreshOnce() async {
+    private func refreshOnce(qos: DispatchQoS.QoSClass) async {
         // IOKit + SMC reads take a few milliseconds; keep them off the main thread.
         let snapshot = await Task.detached(priority: .utility) { BatteryReader.snapshot() }.value
         // Every reading has a new timestamp and jittery electrical values; only publish it
@@ -74,7 +80,7 @@ extension AppModel {
 
         let generation = runtime.configGeneration
         do {
-            let response = try await helperClient.sendAsync(.status)
+            let response = try await helperClient.sendAsync(.status, qos: qos)
             guard let status = response.status else {
                 throw HelperClientError.protocolError("missing status")
             }

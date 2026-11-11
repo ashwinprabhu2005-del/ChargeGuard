@@ -231,6 +231,43 @@ final class ScheduleTests: XCTestCase {
                                                      calendar: newYork), [entry])
         XCTAssertEqual(due(config(entry), &state, at: date(12, 8, 0)), [], "03:00 entry is not due at 08:00 UTC")
     }
+
+    // MARK: Daylight saving time (America/New_York, 2026)
+
+    private var newYork: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "America/New_York")!
+        return c
+    }
+
+    /// Checks every minute from `start` for `minutes` minutes; returns the instants it ran.
+    private func runs(_ entry: ScheduleEntry, from start: Date, minutes: Int, calendar: Calendar) -> [Date] {
+        var state = ControllerState()
+        var fired: [Date] = []
+        for minute in 0..<minutes {
+            let now = start.addingTimeInterval(TimeInterval(minute * 60 + 5))
+            if !ChargeController.dueSchedules(config: config(entry), state: &state, now: now, calendar: calendar).isEmpty {
+                fired.append(now)
+            }
+        }
+        return fired
+    }
+
+    func testRepeatedHourOnFallBackDayRunsOnce() {
+        // 2026-11-01: 01:00–01:59 happens twice (EDT, then EST).
+        let entry = ScheduleEntry(hour: 1, minute: 30, action: .topUp)
+        let start = newYork.date(from: DateComponents(year: 2026, month: 10, day: 31, hour: 23, minute: 0))!
+        XCTAssertEqual(runs(entry, from: start, minutes: 5 * 60, calendar: newYork).count, 1)
+    }
+
+    func testSkippedHourOnSpringForwardDayStillRuns() {
+        // 2026-03-08: 02:00–02:59 does not exist; a 02:30 entry runs once, right after the gap.
+        let entry = ScheduleEntry(hour: 2, minute: 30, action: .topUp)
+        let start = newYork.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 0, minute: 0))!
+        let fired = runs(entry, from: start, minutes: 5 * 60, calendar: newYork)
+        XCTAssertEqual(fired.count, 1)
+        XCTAssertEqual(fired.first.map { newYork.component(.hour, from: $0) }, 3)
+    }
 }
 
 final class LowPowerModeTargetTests: XCTestCase {

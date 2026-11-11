@@ -86,7 +86,7 @@ public struct SchedulePage: View {
                 PBIconTile(symbol: "gearshape.2.fill", tint: .secondary)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Runs in the background").font(.body.weight(.semibold))
-                    Text("Schedules are stored with the ChargeGuard helper and run on their own — even when this app is closed or you are logged out. If your Mac is asleep at the scheduled time, that run is skipped.")
+                    Text("Schedules are stored with the ChargeGuard helper and run on their own — even when this app is closed or you are logged out. If your Mac is asleep or off at the scheduled time, the run happens when it wakes, up to \(Int((ScheduleEntry.catchUpWindow / 3600).rounded())) hours late — turn off “Run if missed” in a schedule to skip it instead.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

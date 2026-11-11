@@ -83,6 +83,13 @@ enum StatusRenderer {
             ("Charge limit", limitText(config)),
             ("Charging", status.chargingEnabled ? "Allowed" : "Inhibited"),
         ]
+        if !caps.supportsChargeLimit {
+            control.append(("Unavailable", caps.unsupportedReason ?? "This Mac has no supported charging-control key"))
+        }
+        if let systemLimit = status.reading?.systemChargeLimit, systemLimit < 100 {
+            control.append(("macOS Charge Limit", "\(systemLimit)% — set System Settings › Battery › Charge Limit to 100% " +
+                            "so Top Up and calibration can charge to full"))
+        }
         if caps.supportsDischarge {
             control.append(("Adapter input", status.adapterEnabled ? "Enabled" : "Disabled (forced discharge)"))
         }

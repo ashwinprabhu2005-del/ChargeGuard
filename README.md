@@ -74,7 +74,9 @@ the app is closed; the app is only the control panel.
 ### Before you start
 
 1. **Turn off Optimized Battery Charging** in System Settings › Battery (click the ⓘ next to
-   Battery Health). macOS's own charge scheduling works against a fixed limit.
+   Battery Health). macOS's own charge scheduling works against a fixed limit. On macOS 26.4
+   and later, also leave **Charge Limit** in System Settings › Battery at 100%: a lower macOS
+   limit stops Top Up and calibration from charging to full (ChargeGuard warns when it is set).
 2. **Use one battery tool at a time.** If AlDente is installed, quit it and disable its helper.
    Two tools writing the same charging controls will undo each other's changes. ChargeGuard
    only detects and warns about this; it never modifies other software.
@@ -118,10 +120,20 @@ The full reference — every feature, CLI command, URL and exit code — is in t
   seconds for this. The uninstaller does not rely on it: once the helper has stopped, it resets
   the controls itself and reads them back, and it removes nothing until that succeeds.
 
+## Firmware dependency
+
+ChargeGuard controls charging through SMC keys that Apple does not document (`CHTE` and `CHIE`
+on current firmware). They are verified at startup (size, type and writability). Firmware that
+comes with later macOS releases (reportedly 26.7 / 27) may turn them into empty placeholders or
+block access; ChargeGuard then reports *why* charge limiting is unavailable (`chargeguard
+status`, the Helper card in Settings) and leaves charging to macOS instead of guessing.
+
 ## Uninstall
 
 In ChargeGuard, open Settings and choose **Remove Helper**, then delete the app. To keep
-settings for a later reinstall, leave them; to remove everything, use the purge option or run:
+settings for a later reinstall, choose **Remove Helper**; to also delete settings, history and
+logs, choose **Remove Helper & Data** (it only deletes them after reading back that charging
+and the adapter are enabled again). From Terminal:
 
 ```sh
 sudo "/Applications/ChargeGuard.app/Contents/Resources/uninstall-helper.sh" --purge
