@@ -20,6 +20,12 @@ enum TopUpRule {
         if ctx.isFull {
             return Outcome(chargingEnabled: true, mode: .full, message: StatusText.topUpFull, led: .holding)
         }
+        if let systemLimit = ctx.systemChargeLimit {
+            // macOS stops charging at its own limit: 100% is out of reach. Say so, and don't
+            // keep the Mac awake for a goal it can't reach.
+            return Outcome(chargingEnabled: true, mode: .topUp, message: StatusText.topUpBlocked(bySystemLimit: systemLimit),
+                           led: .chargingIfDrawing)
+        }
         return Outcome(chargingEnabled: true, mode: .topUp, message: StatusText.toppingUp, led: .charging,
                        wake: .topUp)
     }
@@ -50,12 +56,31 @@ enum DischargeRule {
             events.append(.dischargeFinished(ctx.percent))
             return nil
         }
+        if ctx.lidClosed {
+            // Paused, not ended: the adapter powers the Mac (so a Mac in clamshell mode stays
+            // awake) and charging stays off; the discharge resumes when the lid opens.
+            ProgressWatchdog.pause(&state)
+            return Outcome(chargingEnabled: false, mode: .discharging,
+                           message: StatusText.dischargePausedLidClosed(to: target, now: ctx.percent), led: .holding)
+        }
+        if ProgressWatchdog.isStalled(Self.watchActivity, .falling, ctx, state: &state) {
+            // The battery isn't going down: the adapter input key has no effect, another tool
+            // reset it, or the gauge is stuck. Give the adapter back instead of holding
+            // charging off (and the Mac awake) forever, and don't restart automatically.
+            finish(&state)
+            state.automaticDischargeSuppressed = true
+            events.append(.dischargeStalled(ctx.percent))
+            return nil
+        }
         return Outcome(chargingEnabled: false, adapterEnabled: false, mode: .discharging,
                        message: StatusText.discharging(to: target, now: ctx.percent), led: .discharging,
                        wake: .discharge)
     }
 
+    static let watchActivity = "discharge"
+
     static func finish(_ state: inout ControllerState) {
+        if state.progressWatch?.activity == watchActivity { state.progressWatch = nil }
         state.dischargeActive = false
         state.dischargeIsAutomatic = false
     }
@@ -132,7 +157,7 @@ enum LimitRule {
         if ctx.previousMode == .limitReached || ctx.previousMode == .sailing {
             events.append(.chargingResumed(percent))
         }
-        return Outcome(chargingEnabled: true, mode: .charging, message: StatusText.charging(to: limit),
+        return Outcome(chargingEnabled: true, mode: .charging, message: chargingMessage(to: limit, ctx),
                        led: .chargingIfDrawing)
     }
 
@@ -142,18 +167,40 @@ enum LimitRule {
         if ctx.isFull {
             return Outcome(chargingEnabled: true, mode: .full, message: StatusText.fullyCharged, led: .holding)
         }
-        return Outcome(chargingEnabled: true, mode: .charging, message: StatusText.charging(to: 100),
+        return Outcome(chargingEnabled: true, mode: .charging, message: chargingMessage(to: 100, ctx),
                        led: .chargingIfDrawing)
+    }
+
+    /// "Charging to 80%", or — when macOS's own Charge Limit is lower — where charging will
+    /// really stop, so a limit macOS overrides doesn't look like it is still being worked on.
+    private static func chargingMessage(to limit: Int, _ ctx: EvaluationContext) -> String {
+        if let systemLimit = ctx.systemChargeLimit, systemLimit < limit {
+            return StatusText.charging(to: limit, cappedBySystemLimit: systemLimit)
+        }
+        return StatusText.charging(to: limit)
+    }
+
+    /// On battery (rule 7): whether charging stays inhibited anyway. At or above the limit —
+    /// or inside the sailing band — connecting the adapter must not start charging, even
+    /// when the helper can't react right away because the Mac is asleep.
+    static func holdsChargingOnBattery(_ ctx: EvaluationContext, state: ControllerState) -> Bool {
+        let config = ctx.config
+        guard config.hasLimit else { return false }
+        if ctx.percent >= ctx.limit { return true }
+        return config.sailingMode && state.sailingHold && ctx.percent > config.sailingLowerBound
     }
 
     private static func holdAtLimit(_ limit: Int) -> Outcome {
         Outcome(chargingEnabled: false, mode: .limitReached, message: StatusText.limitReached(limit), led: .holding)
     }
 
+    /// Never with the lid closed: cutting the adapter input would put a Mac in clamshell
+    /// mode to sleep (see `EvaluationContext.lidClosed`).
     private static func startsAutomaticDischarge(_ ctx: EvaluationContext, state: ControllerState) -> Bool {
         ctx.config.automaticDischarge
             && ctx.capabilities.supportsDischarge
             && !state.automaticDischargeSuppressed
+            && !ctx.lidClosed
             && ctx.percent >= ctx.automaticDischargeThreshold
     }
 

@@ -13,9 +13,19 @@ public struct BatteryReading: Codable, Equatable, Sendable {
     public var fullyCharged: Bool
     public var temperatureC: Double
     public var timestamp: Date
+    /// Live adapter-input state read back from the SMC (`CHIE`/`CH0I` != 0): true while the
+    /// adapter input is disabled, whoever disabled it. nil when unknown (no key, no SMC).
+    public var adapterInputDisabled: Bool?
+    /// The built-in display's lid is closed (`AppleClamshellState`). nil when unknown or
+    /// the Mac has no lid.
+    public var lidClosed: Bool?
+    /// macOS's own charge limit in percent (System Settings › Battery › Charge Limit,
+    /// macOS 26.4+). 100 = no limit active; nil = unknown or not available on this macOS.
+    public var systemChargeLimit: Int?
 
     public init(percent: Int, hardwarePercent: Int, pluggedIn: Bool, isCharging: Bool, fullyCharged: Bool,
-                temperatureC: Double, timestamp: Date) {
+                temperatureC: Double, timestamp: Date, adapterInputDisabled: Bool? = nil, lidClosed: Bool? = nil,
+                systemChargeLimit: Int? = nil) {
         self.percent = percent
         self.hardwarePercent = hardwarePercent
         self.pluggedIn = pluggedIn
@@ -23,6 +33,9 @@ public struct BatteryReading: Codable, Equatable, Sendable {
         self.fullyCharged = fullyCharged
         self.temperatureC = temperatureC
         self.timestamp = timestamp
+        self.adapterInputDisabled = adapterInputDisabled
+        self.lidClosed = lidClosed
+        self.systemChargeLimit = systemChargeLimit
     }
 
     /// Percentage used for control decisions.
@@ -96,6 +109,12 @@ public struct BatterySnapshot: Codable, Equatable, Sendable {
     public var serial: String?
     public var deviceName: String?
     public var lowPowerModeEnabled: Bool
+    /// Live SMC adapter-input state (`CHIE` != 0 = input disabled). nil when unknown.
+    public var adapterInputDisabled: Bool?
+    /// `AppleClamshellState` of the root power domain. nil when unknown / no lid.
+    public var lidClosed: Bool?
+    /// macOS 26.4+ Charge Limit in percent (100 = none active). nil when unknown.
+    public var systemChargeLimit: Int?
 
     public init(timestamp: Date = Date(), hasBattery: Bool = false, percent: Int = 0, hardwarePercent: Double = 0,
                 isCharging: Bool = false, fullyCharged: Bool = false, externalConnected: Bool = false,
@@ -106,7 +125,8 @@ public struct BatterySnapshot: Codable, Equatable, Sendable {
                 temperatureC: Double = 0, voltageV: Double = 0, amperageA: Double = 0, batteryPowerW: Double = 0,
                 systemPowerW: Double? = nil, adapterPowerInW: Double? = nil, adapter: AdapterInfo? = nil,
                 cellVoltagesmV: [Int] = [], serial: String? = nil, deviceName: String? = nil,
-                lowPowerModeEnabled: Bool = false) {
+                lowPowerModeEnabled: Bool = false, adapterInputDisabled: Bool? = nil, lidClosed: Bool? = nil,
+                systemChargeLimit: Int? = nil) {
         self.timestamp = timestamp
         self.hasBattery = hasBattery
         self.percent = percent
@@ -136,6 +156,9 @@ public struct BatterySnapshot: Codable, Equatable, Sendable {
         self.serial = serial
         self.deviceName = deviceName
         self.lowPowerModeEnabled = lowPowerModeEnabled
+        self.adapterInputDisabled = adapterInputDisabled
+        self.lidClosed = lidClosed
+        self.systemChargeLimit = systemChargeLimit
     }
 
     /// Reading for the controller. `pluggedIn` uses the physical-connection signal so that a
@@ -147,7 +170,10 @@ public struct BatterySnapshot: Codable, Equatable, Sendable {
                        isCharging: isCharging,
                        fullyCharged: fullyCharged,
                        temperatureC: temperatureC,
-                       timestamp: timestamp)
+                       timestamp: timestamp,
+                       adapterInputDisabled: adapterInputDisabled,
+                       lidClosed: lidClosed,
+                       systemChargeLimit: systemChargeLimit)
     }
 
     /// A plausible snapshot for previews, snapshots and tests.
@@ -216,7 +242,9 @@ public struct HistorySample: Codable, Equatable, Sendable {
 
 /// Which SMC keys this Mac uses to control charging.
 public enum ChargingKeyScheme: String, Codable, Sendable {
-    case chte        // macOS 15+/newer firmware: CHTE ui32 (1 = inhibit, 0 = allow)
+    /// CHTE ui32 (1 = inhibit, 0 = allow): macOS 15 – 26.6 firmware. Reported to become a
+    /// zero-size placeholder with the macOS 26.7 / 27 firmware, which ends up as `.none`.
+    case chte
     case ch0bch0c    // older Apple Silicon firmware: CH0B + CH0C (0x02 = inhibit, 0x00 = allow)
     case none
 }
@@ -236,16 +264,21 @@ public struct HardwareCapabilities: Codable, Equatable, Sendable {
     /// True when running with root privileges (can write SMC keys).
     public var canWrite: Bool
     public var modelIdentifier: String
+    /// Why charge limiting is unavailable although this Mac has (some form of) the charging
+    /// keys, e.g. "blocked by this macOS/firmware version". nil when charge limiting works or
+    /// the keys simply don't exist.
+    public var unsupportedReason: String?
 
     public init(chargingScheme: ChargingKeyScheme = .none, adapterScheme: AdapterKeyScheme = .none,
                 hasMagSafeLED: Bool = false, isAppleSilicon: Bool = true, canWrite: Bool = false,
-                modelIdentifier: String = "") {
+                modelIdentifier: String = "", unsupportedReason: String? = nil) {
         self.chargingScheme = chargingScheme
         self.adapterScheme = adapterScheme
         self.hasMagSafeLED = hasMagSafeLED
         self.isAppleSilicon = isAppleSilicon
         self.canWrite = canWrite
         self.modelIdentifier = modelIdentifier
+        self.unsupportedReason = unsupportedReason
     }
 
     public var supportsChargeLimit: Bool { chargingScheme != .none }

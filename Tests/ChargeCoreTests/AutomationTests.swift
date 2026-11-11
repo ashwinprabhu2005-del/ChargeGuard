@@ -32,16 +32,27 @@ final class ScheduleTests: XCTestCase {
         var state = ControllerState()
         let now = date(11, 7, 30, 12)
         XCTAssertEqual(due(config(entry), &state, at: now), [entry])
-        XCTAssertEqual(state.lastScheduleFire[entry.id.uuidString], now)
+        XCTAssertEqual(state.lastScheduleFire[key(entry)], now)
     }
 
-    func testNotDueAtOtherTimes() {
+    private func key(_ entry: ScheduleEntry) -> String { ScheduleEvaluator.fireKey(for: entry) }
+
+    func testNotDueBeforeItsTime() {
         let entry = ScheduleEntry(hour: 7, minute: 30, action: .topUp)
         var state = ControllerState()
         XCTAssertEqual(due(config(entry), &state, at: date(11, 7, 29, 59)), [])
-        XCTAssertEqual(due(config(entry), &state, at: date(11, 7, 31)), [])
-        XCTAssertEqual(due(config(entry), &state, at: date(11, 8, 30)), [])
-        XCTAssertTrue(state.lastScheduleFire.isEmpty)
+        XCTAssertEqual(state.lastScheduleFire[key(entry)], date(11, 7, 29, 59), "first sighting is remembered")
+    }
+
+    func testANewEntryDoesNotRunForATimeThatAlreadyPassed() {
+        let entry = ScheduleEntry(hour: 7, minute: 30, action: .topUp)
+        var state = ControllerState()
+        XCTAssertEqual(due(config(entry), &state, at: date(11, 7, 31)), [], "created a minute too late")
+        XCTAssertEqual(due(config(entry), &state, at: date(11, 7, 45)), [])
+        XCTAssertEqual(due(config(entry), &state, at: date(12, 7, 30)), [entry], "runs the next day")
+
+        var fresh = ControllerState()
+        XCTAssertEqual(due(config(entry), &fresh, at: date(11, 8, 30)), [])
     }
 
     func testWeekdayFilter() {
@@ -79,7 +90,8 @@ final class ScheduleTests: XCTestCase {
         XCTAssertEqual(due(config(entry), &state, at: date(11, 7, 30, 0)), [entry])
         XCTAssertEqual(due(config(entry), &state, at: date(11, 7, 30, 30)), [])
         XCTAssertEqual(due(config(entry), &state, at: date(11, 7, 30, 59)), [])
-        XCTAssertEqual(state.lastScheduleFire[entry.id.uuidString], date(11, 7, 30, 0))
+        XCTAssertEqual(due(config(entry), &state, at: date(11, 7, 45)), [], "a run that happened is not caught up")
+        XCTAssertEqual(state.lastScheduleFire[key(entry)], date(11, 7, 30, 0))
     }
 
     func testFiresAgainTheNextDay() {
@@ -92,9 +104,9 @@ final class ScheduleTests: XCTestCase {
     func testPrunesFireTimesOfDeletedEntries() {
         let kept = ScheduleEntry(hour: 9, minute: 0, action: .resumeCharging)
         var state = ControllerState()
-        state.lastScheduleFire = ["deleted-entry": date(10, 9, 0), kept.id.uuidString: date(10, 9, 0)]
+        state.lastScheduleFire = ["deleted-entry": date(10, 9, 0), key(kept): date(10, 9, 0)]
         _ = due(config(kept), &state, at: date(11, 12, 0))
-        XCTAssertEqual(Set(state.lastScheduleFire.keys), [kept.id.uuidString])
+        XCTAssertEqual(Set(state.lastScheduleFire.keys), [key(kept)])
 
         _ = due(config(), &state, at: date(11, 12, 0))
         XCTAssertTrue(state.lastScheduleFire.isEmpty)
@@ -104,7 +116,7 @@ final class ScheduleTests: XCTestCase {
         let disabled = ScheduleEntry(enabled: false, hour: 7, minute: 30, action: .discharge)
         var state = ControllerState()
         XCTAssertEqual(due(config(disabled), &state, at: date(11, 7, 30)), [])
-        XCTAssertNil(state.lastScheduleFire[disabled.id.uuidString])
+        XCTAssertNil(state.lastScheduleFire[key(disabled)])
     }
 
     func testSeveralEntriesInTheSameMinuteAllFireInOrder() {
@@ -118,8 +130,95 @@ final class ScheduleTests: XCTestCase {
     func testClockMovedBackwardsDoesNotBlockForLong() {
         let entry = ScheduleEntry(hour: 7, minute: 30, action: .topUp)
         var state = ControllerState()
-        state.lastScheduleFire[entry.id.uuidString] = date(12, 7, 30) // "tomorrow"
+        state.lastScheduleFire[key(entry)] = date(12, 7, 30) // "tomorrow"
         XCTAssertEqual(due(config(entry), &state, at: date(11, 7, 30)), [entry])
+    }
+
+    func testClockMovedBackwardsOutsideTheMinuteRearmsWithoutRunning() {
+        let entry = ScheduleEntry(hour: 7, minute: 30, action: .topUp)
+        var state = ControllerState()
+        state.lastScheduleFire[key(entry)] = date(12, 7, 30) // "tomorrow"
+        XCTAssertEqual(due(config(entry), &state, at: date(11, 8, 0)), [])
+        XCTAssertEqual(state.lastScheduleFire[key(entry)], date(11, 8, 0))
+        XCTAssertEqual(due(config(entry), &state, at: date(12, 7, 30)), [entry])
+    }
+
+    // MARK: Missed runs (Mac asleep at the scheduled time)
+
+    func testMissedWhileAsleepRunsAtWake() {
+        let entry = ScheduleEntry(hour: 7, minute: 30, action: .topUp, name: "Before work")
+        var state = ControllerState()
+        XCTAssertEqual(due(config(entry), &state, at: date(10, 23, 0)), [], "last check before the lid closed")
+        XCTAssertEqual(due(config(entry), &state, at: date(11, 8, 10)), [entry], "woke 40 minutes late")
+        XCTAssertEqual(state.lastScheduleFire[key(entry)], date(11, 8, 10))
+        XCTAssertEqual(due(config(entry), &state, at: date(11, 8, 10, 30)), [], "only once")
+        XCTAssertEqual(due(config(entry), &state, at: date(12, 7, 30)), [entry], "back on time the next day")
+    }
+
+    func testMissedRunIsDroppedAfterTheCatchUpWindow() {
+        let entry = ScheduleEntry(hour: 7, minute: 30, action: .topUp)
+        var state = ControllerState()
+        _ = due(config(entry), &state, at: date(10, 23, 0))
+        XCTAssertEqual(due(config(entry), &state, at: date(11, 9, 29)), [entry], "just under two hours late")
+
+        var late = ControllerState()
+        _ = due(config(entry), &late, at: date(10, 23, 0))
+        XCTAssertEqual(due(config(entry), &late, at: date(11, 9, 31)), [], "more than two hours late")
+        XCTAssertEqual(due(config(entry), &late, at: date(12, 7, 30)), [entry])
+    }
+
+    func testRunIfMissedOffSkipsMissedRuns() {
+        let entry = ScheduleEntry(hour: 7, minute: 30, action: .topUp, runIfMissed: false)
+        var state = ControllerState()
+        _ = due(config(entry), &state, at: date(10, 23, 0))
+        XCTAssertEqual(due(config(entry), &state, at: date(11, 7, 45)), [])
+        XCTAssertEqual(due(config(entry), &state, at: date(12, 7, 30, 20)), [entry], "on time still runs")
+    }
+
+    func testMissedRunRespectsWeekdays() {
+        let mondays = ScheduleEntry(weekdays: [2], hour: 7, minute: 30, action: .topUp)
+        var state = ControllerState()
+        _ = due(config(mondays), &state, at: date(11, 6, 0))                        // Monday
+        XCTAssertEqual(due(config(mondays), &state, at: date(11, 8, 0)), [mondays])  // Monday, missed
+        _ = due(config(mondays), &state, at: date(12, 6, 0))                        // Tuesday
+        XCTAssertEqual(due(config(mondays), &state, at: date(12, 8, 0)), [])         // not a Monday
+    }
+
+    func testEditingTheTimeDoesNotRunItForAnEarlierTimeToday() {
+        var entry = ScheduleEntry(hour: 9, minute: 0, action: .discharge)
+        var state = ControllerState()
+        XCTAssertEqual(due(config(entry), &state, at: date(10, 9, 0)), [entry])
+        entry.hour = 7  // edited at 8:00 on the next day
+        XCTAssertEqual(due(config(entry), &state, at: date(11, 8, 0)), [])
+        XCTAssertEqual(due(config(entry), &state, at: date(12, 7, 0)), [entry])
+    }
+
+    func testReenablingDoesNotCatchUpRunsMissedWhileDisabled() {
+        var entry = ScheduleEntry(hour: 7, minute: 30, action: .topUp)
+        var state = ControllerState()
+        XCTAssertEqual(due(config(entry), &state, at: date(10, 7, 30)), [entry])
+        entry.enabled = false
+        _ = due(config(entry), &state, at: date(11, 7, 0))
+        entry.enabled = true
+        XCTAssertEqual(due(config(entry), &state, at: date(11, 8, 0)), [], "the 7:30 run passed while disabled")
+        XCTAssertEqual(due(config(entry), &state, at: date(12, 7, 30)), [entry])
+    }
+
+    func testSeveralMissedRunsHappenInScheduledOrder() {
+        let evening = ScheduleEntry(hour: 7, minute: 0, action: .setLimit, value: 80, name: "later")
+        let morning = ScheduleEntry(hour: 6, minute: 0, action: .setLimit, value: 100, name: "earlier")
+        var state = ControllerState()
+        _ = due(config(evening, morning), &state, at: date(11, 5, 0))
+        XCTAssertEqual(due(config(evening, morning), &state, at: date(11, 7, 30)), [morning, evening],
+                       "the limit set last is the one scheduled last")
+    }
+
+    func testOldStyleFireKeysAreForgottenWithoutRunning() {
+        let entry = ScheduleEntry(hour: 7, minute: 30, action: .topUp)
+        var state = ControllerState()
+        state.lastScheduleFire = [entry.id.uuidString: date(9, 7, 30)]  // written by an older version
+        XCTAssertEqual(due(config(entry), &state, at: date(11, 8, 0)), [])
+        XCTAssertEqual(Set(state.lastScheduleFire.keys), [key(entry)])
     }
 
     func testUsesTheCalendarsTimeZone() {

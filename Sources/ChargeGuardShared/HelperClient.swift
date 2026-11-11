@@ -112,10 +112,12 @@ public struct HelperClient: Sendable {
         return response
     }
 
-    /// Async wrapper running the blocking call on a global queue.
-    public func sendAsync(_ request: HelperRequest) async throws -> HelperResponse {
+    /// Async wrapper running the blocking call on a global queue. Use `.userInitiated` for
+    /// requests the user is waiting for and `.utility` for background/timer polling.
+    public func sendAsync(_ request: HelperRequest,
+                          qos: DispatchQoS.QoSClass = .userInitiated) async throws -> HelperResponse {
         try await withCheckedThrowingContinuation { cont in
-            DispatchQueue.global(qos: .userInitiated).async {
+            DispatchQueue.global(qos: qos).async {
                 do { cont.resume(returning: try self.send(request)) } catch { cont.resume(throwing: error) }
             }
         }

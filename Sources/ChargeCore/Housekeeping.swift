@@ -13,6 +13,7 @@ enum Housekeeping {
         expirePause(ctx, state: &state, events: &events)
         endTopUpOnUnplug(ctx, state: &state, events: &events)
         releaseDischargeSuppression(ctx, state: &state)
+        if !state.dischargeActive && state.calibration == nil { state.progressWatch = nil }
     }
 
     /// Calibration, Top Up and discharge are mutually exclusive. Commands keep it that way;

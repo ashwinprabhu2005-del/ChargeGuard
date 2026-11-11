@@ -28,6 +28,7 @@ final class ControllerStateCodingTests: XCTestCase {
         s.lastMode = .sailing
         s.lastLimit = 75
         s.automaticDischargeSuppressed = true
+        s.progressWatch = ProgressWatch(activity: "discharge", percent: 91, since: t, checkedAt: t.addingTimeInterval(60))
 
         let data = try IPCCodec.encoder.encode(s)
         XCTAssertEqual(try IPCCodec.decoder.decode(ControllerState.self, from: data), s)
@@ -43,6 +44,7 @@ final class ControllerStateCodingTests: XCTestCase {
         XCTAssertNil(s.lastLimit)
         XCTAssertFalse(s.automaticDischargeSuppressed)
         XCTAssertNil(s.calibration)
+        XCTAssertNil(s.progressWatch)
     }
 
     func testCorruptOptionalValuesAreDropped() throws {
@@ -143,5 +145,41 @@ final class BatteryModelTests: XCTestCase {
         let none = HardwareCapabilities()
         XCTAssertFalse(none.supportsChargeLimit)
         XCTAssertFalse(none.supportsDischarge)
+        XCTAssertNil(none.unsupportedReason)
+    }
+
+    func testSnapshotReadingCarriesTheLiveSystemFacts() {
+        var s = BatterySnapshot.preview(percent: 70)
+        s.adapterInputDisabled = true
+        s.lidClosed = true
+        s.systemChargeLimit = 80
+        let r = s.reading
+        XCTAssertEqual(r.adapterInputDisabled, true)
+        XCTAssertEqual(r.lidClosed, true)
+        XCTAssertEqual(r.systemChargeLimit, 80)
+    }
+
+    /// The app and the helper can be different versions: status JSON without the new fields
+    /// must still decode (they become "unknown").
+    func testOlderReadingAndCapabilitiesJSONDecode() throws {
+        let reading = #"{"percent": 70, "hardwarePercent": 68, "pluggedIn": true, "isCharging": false, "fullyCharged": false, "temperatureC": 30.5, "timestamp": 1800000000}"#
+        let r = try IPCCodec.decoder.decode(BatteryReading.self, from: Data(reading.utf8))
+        XCTAssertNil(r.adapterInputDisabled)
+        XCTAssertNil(r.lidClosed)
+        XCTAssertNil(r.systemChargeLimit)
+
+        let caps = #"{"chargingScheme": "chte", "adapterScheme": "chie", "hasMagSafeLED": true, "isAppleSilicon": true, "canWrite": true, "modelIdentifier": "Mac17,2"}"#
+        let c = try IPCCodec.decoder.decode(HardwareCapabilities.self, from: Data(caps.utf8))
+        XCTAssertEqual(c.chargingScheme, .chte)
+        XCTAssertNil(c.unsupportedReason)
+    }
+
+    func testNewFieldsRoundTrip() throws {
+        let r = BatteryReading(percent: 70, hardwarePercent: 68, pluggedIn: true, isCharging: false, fullyCharged: false,
+                               temperatureC: 30, timestamp: Date(timeIntervalSince1970: 1_800_000_000),
+                               adapterInputDisabled: false, lidClosed: true, systemChargeLimit: 85)
+        XCTAssertEqual(try IPCCodec.decoder.decode(BatteryReading.self, from: IPCCodec.encoder.encode(r)), r)
+        let c = HardwareCapabilities(unsupportedReason: "blocked")
+        XCTAssertEqual(try IPCCodec.decoder.decode(HardwareCapabilities.self, from: IPCCodec.encoder.encode(c)), c)
     }
 }

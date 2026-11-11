@@ -271,6 +271,50 @@ final class BatterySnapshotParserTests: XCTestCase {
         XCTAssertNil(s.adapterPowerInW)
     }
 
+    /// AC-W == 0 is not known to mean "attached" (batt only counts > 0). On a model where 0
+    /// means "nothing attached", counting it would pin the plug state to "plugged in".
+    func testActivePortZeroDoesNotMarkAdapterConnected() {
+        let s = parse(sample, sensors: SMCSensorValues(activeAdapterPort: 0))
+        XCTAssertFalse(s.adapterPhysicallyConnected)
+        XCTAssertFalse(s.reading.pluggedIn)
+    }
+
+    func testActivePortAsSeenWithTheAdapterAttached() {
+        // The M5 reads AC-W = 2 with the MagSafe adapter attached.
+        XCTAssertTrue(parse(sample, sensors: SMCSensorValues(activeAdapterPort: 2)).adapterPhysicallyConnected)
+    }
+
+    // MARK: Live adapter-input state, lid, macOS Charge Limit
+
+    func testLiveAdapterInputStateIsPassedToTheReading() {
+        let disabled = parse(chargingSample(), sensors: SMCSensorValues(adapterInputDisabled: true))
+        XCTAssertEqual(disabled.adapterInputDisabled, true)
+        XCTAssertEqual(disabled.reading.adapterInputDisabled, true)
+        XCTAssertEqual(parse(sample, sensors: SMCSensorValues(adapterInputDisabled: false)).reading.adapterInputDisabled, false)
+        XCTAssertNil(parse(sample).reading.adapterInputDisabled, "unknown without SMC values")
+    }
+
+    func testSystemStateIsPassedToTheReading() {
+        let s = BatterySnapshotParser.parse(registry: sample, system: SystemPowerState(lidClosed: true, chargeLimit: 80),
+                                            timestamp: fixedDate)
+        XCTAssertEqual(s.lidClosed, true)
+        XCTAssertEqual(s.systemChargeLimit, 80)
+        XCTAssertEqual(s.reading.lidClosed, true)
+        XCTAssertEqual(s.reading.systemChargeLimit, 80)
+
+        let unknown = parse(sample)
+        XCTAssertNil(unknown.reading.lidClosed)
+        XCTAssertNil(unknown.reading.systemChargeLimit)
+    }
+
+    func testSystemStateIsKeptWithoutABattery() {
+        let s = BatterySnapshotParser.parse(registry: nil, system: SystemPowerState(lidClosed: false, chargeLimit: 100),
+                                            timestamp: fixedDate)
+        XCTAssertFalse(s.hasBattery)
+        XCTAssertEqual(s.lidClosed, false)
+        XCTAssertEqual(s.systemChargeLimit, 100)
+    }
+
     // MARK: SMC fallbacks
 
     func testSMCFallbacksWhenRegistryLacksValues() throws {

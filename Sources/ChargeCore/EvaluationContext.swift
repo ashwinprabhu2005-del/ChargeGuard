@@ -28,10 +28,20 @@ struct EvaluationContext {
     /// is always believed (the adapter was detected physically).
     let pluggedIn: Bool
     /// Whether this reading's plug signal can be used to detect plug/unplug transitions.
-    /// It is not trusted while the adapter input is (still) disabled in hardware.
+    /// It is not trusted while the adapter input is disabled in hardware: per the live SMC
+    /// value when the reading has one (it also covers a failed or unknown write, an SMC reset
+    /// by a reboot, and another tool disabling the input), otherwise per what was applied.
     let plugSignalTrusted: Bool
     /// Plug state at the last trusted evaluation.
     let wasPluggedIn: Bool
+
+    /// The lid is closed. Forced discharge pauses then: with the adapter input cut, macOS
+    /// treats the Mac as running on battery and a Mac in clamshell mode goes to sleep — and
+    /// every wake would cut the input again.
+    let lidClosed: Bool
+    /// macOS's own Charge Limit when it is below 100% (nil otherwise). macOS stops charging
+    /// there whatever ChargeGuard decides, so nothing should wait for a higher level.
+    let systemChargeLimit: Int?
 
     let previousMode: ControlMode?
     let previousLimit: Int?
@@ -49,13 +59,21 @@ struct EvaluationContext {
         dischargeTarget = max(config.chargeLimit, CGConstants.dischargeFloorPercent)
         isFull = reading.fullyCharged || reading.percent >= 100
 
-        let trusted = state.appliedAdapterEnabled != false
+        let trusted: Bool
+        if let inputDisabled = reading.adapterInputDisabled {
+            trusted = !inputDisabled
+        } else {
+            trusted = state.appliedAdapterEnabled != false
+        }
         plugSignalTrusted = trusted
         wasPluggedIn = state.wasPluggedIn
         pluggedIn = trusted ? reading.pluggedIn : (reading.pluggedIn || state.wasPluggedIn)
 
         previousMode = state.lastMode
         previousLimit = state.lastLimit
+
+        lidClosed = reading.lidClosed == true
+        systemChargeLimit = reading.systemChargeLimit.flatMap { (1..<100).contains($0) ? $0 : nil }
     }
 
     /// The adapter went from plugged in to unplugged since the last trusted evaluation.

@@ -14,7 +14,19 @@ enum BatterySnapshotParser {
                       powerSources: PowerSourcesInfo = .empty,
                       sensors: SMCSensorValues? = nil,
                       lowPowerMode: Bool = false,
+                      system: SystemPowerState = .unknown,
                       timestamp: Date = Date()) -> BatterySnapshot {
+        var snapshot = parseBattery(registry: registry, powerSources: powerSources, sensors: sensors,
+                                    lowPowerMode: lowPowerMode, timestamp: timestamp)
+        snapshot.adapterInputDisabled = sensors?.adapterInputDisabled
+        snapshot.lidClosed = system.lidClosed
+        snapshot.systemChargeLimit = system.chargeLimit
+        return snapshot
+    }
+
+    private static func parseBattery(registry: [String: Any]?, powerSources: PowerSourcesInfo,
+                                     sensors: SMCSensorValues?, lowPowerMode: Bool,
+                                     timestamp: Date) -> BatterySnapshot {
         let ps = powerSources.internalBattery ?? [:]
         let lowPower = lowPowerMode || (RegistryValue.bool(ps["LPM Active"]) ?? false)
 
@@ -182,14 +194,16 @@ enum BatterySnapshotParser {
 
     /// Best-effort "an adapter is plugged in" signal that should survive a forced discharge.
     ///
-    /// With `CHIE = 0x08` the Mac stops drawing from the adapter, so `ExternalConnected` (and
-    /// probably `AppleRawExternalConnected`) report false although the cable is still in. That
-    /// state cannot be produced without root, so the following is an informed assumption:
-    /// the USB-PD contract stays negotiated while only the input switch is open, so the
-    /// adapter description (`AdapterDetails` Watts/FamilyCode/Name), the DC-in voltage and the
-    /// SMC's active-port index keep describing the attached adapter. Any one of these signals
-    /// counts. All of them were verified to read "nothing attached" on battery, so they do not
-    /// produce false positives in the normal unplugged case.
+    /// With `CHIE = 0x08` the Mac stops drawing from the adapter. Whether `ExternalConnected`
+    /// and `AppleRawExternalConnected` then go false is unknown (other tools report that macOS
+    /// may keep claiming external power, or drop it); that state cannot be produced without
+    /// root. The informed assumption: the USB-PD contract stays negotiated while only the
+    /// input switch is open, so the adapter description (`AdapterDetails`
+    /// Watts/FamilyCode/Name), the DC-in voltage and the SMC's active-port index keep
+    /// describing the attached adapter. Any one of these signals counts. All of them were
+    /// verified to read "nothing attached" on battery, so they do not produce false positives
+    /// in the normal unplugged case. The controller additionally distrusts a "not plugged in"
+    /// reading while the live adapter-input state says the input is disabled.
     static func adapterPhysicallyConnected(registry r: [String: Any], telemetry: [String: Any],
                                            hasAdapterDetails: Bool, sensors: SMCSensorValues?) -> Bool {
         if RegistryValue.bool(r["ExternalConnected"]) == true { return true }
@@ -198,7 +212,9 @@ enum BatterySnapshotParser {
         if let mw = RegistryValue.int(telemetry["SystemPowerIn"]), mw >= 500 { return true }
         if let mv = RegistryValue.int(telemetry["SystemVoltageIn"]), mv >= 4500 { return true }
         if let sensors {
-            if let port = sensors.activeAdapterPort, port >= 0 { return true }
+            // AC-W reads −1 on battery on the M5. Only a positive port number counts, as in
+            // batt: 0 is not known to mean "attached" and would otherwise pin the plug state.
+            if let port = sensors.activeAdapterPort, port > 0 { return true }
             if let w = sensors.adapterPowerInW, w >= 0.5 { return true }
             if let v = sensors.adapterInputVoltageV, v >= 4.5 { return true }
         }

@@ -42,6 +42,29 @@ public struct CalibrationState: Codable, Equatable, Sendable {
     }
 }
 
+/// Progress supervision of a long-running activity (forced discharge, calibration steps), so
+/// a run that makes no progress (adapter key ignored, gauge stuck, macOS holding the charge)
+/// ends instead of keeping charging off and the Mac awake indefinitely.
+public struct ProgressWatch: Codable, Equatable, Sendable {
+    /// What is being watched, e.g. "discharge" or "calibration.chargeToFull". A different
+    /// activity starts a new watch.
+    public var activity: String
+    /// Best percentage reached so far in the expected direction.
+    public var percent: Int
+    /// When `percent` last improved (or the watch started).
+    public var since: Date
+    /// Last evaluation that checked the watch (updated about once a minute). A long gap
+    /// (sleep, helper not running) restarts the watch instead of counting as no progress.
+    public var checkedAt: Date
+
+    public init(activity: String, percent: Int, since: Date, checkedAt: Date) {
+        self.activity = activity
+        self.percent = percent
+        self.since = since
+        self.checkedAt = checkedAt
+    }
+}
+
 /// High-level mode, for display and decision logging.
 public enum ControlMode: String, Codable, CaseIterable, Sendable {
     case disabled         // master switch off: macOS default charging
@@ -113,6 +136,8 @@ public struct ControllerState: Codable, Equatable, Sendable {
     /// unplugged, the limit changes, automatic discharge is turned off, or charge control is
     /// turned off.
     public var automaticDischargeSuppressed: Bool = false
+    /// Progress supervision of the running discharge / calibration step (nil when idle).
+    public var progressWatch: ProgressWatch? = nil
 
     public init() {}
 
@@ -120,7 +145,7 @@ public struct ControllerState: Codable, Equatable, Sendable {
         case topUpActive, dischargeActive, dischargeIsAutomatic, calibration, lastCalibrationDate
         case sailingHold, heatHold, pauseChargingUntil, appliedChargingEnabled, appliedAdapterEnabled
         case appliedLED, lastChargingToggleAt, wasPluggedIn, lastScheduleFire, appliedLowPowerMode
-        case lastMode, lastLimit, automaticDischargeSuppressed
+        case lastMode, lastLimit, automaticDischargeSuppressed, progressWatch
     }
 
     public init(from decoder: Decoder) throws {
@@ -143,5 +168,6 @@ public struct ControllerState: Codable, Equatable, Sendable {
         lastMode = (try? c.decodeIfPresent(ControlMode.self, forKey: .lastMode)) ?? nil
         lastLimit = try c.decodeIfPresent(Int.self, forKey: .lastLimit)
         automaticDischargeSuppressed = try c.decodeIfPresent(Bool.self, forKey: .automaticDischargeSuppressed) ?? false
+        progressWatch = try? c.decodeIfPresent(ProgressWatch.self, forKey: .progressWatch)
     }
 }

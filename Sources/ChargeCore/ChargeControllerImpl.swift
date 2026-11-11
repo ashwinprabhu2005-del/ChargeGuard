@@ -33,7 +33,7 @@ enum ChargeControllerImpl {
         let outcome = DecisionEngine.decide(ctx, state: &state, events: &events)
         let awake = OutputPolicy.decision(from: outcome, context: ctx, events: events)
         // Bookkeeping follows what is actually applied, i.e. the sleep-adjusted values.
-        let asleep = OutputPolicy.sleepAdjusted(awake, context: ctx)
+        let asleep = OutputPolicy.sleepAdjusted(awake, context: ctx, state: state)
         OutputPolicy.record(asleep, context: ctx, state: &state)
         return asleep
     }

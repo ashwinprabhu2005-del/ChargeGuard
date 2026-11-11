@@ -1,4 +1,5 @@
 import Foundation
+import IOKit
 import ChargeGuardShared
 
 /// Abstraction over the SMC keys that control charging, the adapter input and the MagSafe LED.
@@ -19,16 +20,26 @@ public protocol ChargingHardwareControlling: AnyObject {
 /// Real implementation backed by the AppleSMC.
 ///
 /// Key schemes (values are little-endian on Apple Silicon):
-///  - CHTE (ui32, 4 bytes): 01 00 00 00 = inhibit charging, 00 00 00 00 = allow.  (macOS 15+/new firmware)
+///  - CHTE (ui32, 4 bytes): 01 00 00 00 = inhibit charging, 00 00 00 00 = allow.  (macOS 15 – 26.6 firmware)
 ///  - CH0B + CH0C (1 byte each): 0x02 = inhibit, 0x00 = allow.                     (older firmware)
 ///  - CHIE (hex_, 1 byte): 0x08 = adapter input disabled (forced discharge), 0x00 = enabled.
 ///  - CH0I (1 byte): 0x01 = adapter disabled, 0x00 = enabled.                        (older firmware)
 ///  - ACLC (ui8): MagSafe LED, see `LEDColor.smcValue`.
+///
+/// A key is only used when its size, type and write attribute match what these values were
+/// verified against (see `ControlKeySpec`). The macOS 26.7 / 27 firmware is reported to turn
+/// CHTE/CH0B/CH0C into zero-size placeholders; that is detected and explained in
+/// `HardwareCapabilities.unsupportedReason` instead of a generic "unsupported".
 public final class ChargingHardware: ChargingHardwareControlling, @unchecked Sendable {
     public let smc: SMC?
     public let dryRun: Bool
     public let capabilities: HardwareCapabilities
+    /// Human-readable findings of the key detection (unusable keys and why), for logs and
+    /// the debug file. Empty when every key found is usable.
+    public let keyDiagnostics: [String]
     private let log: (String) -> Void
+    /// The `.ch0bch0c` scheme also writes CH0C (only when that key is present and usable).
+    private let writesCH0C: Bool
 
     /// Dry-run mirror of what would have been written, so reads stay consistent.
     private var dryCharging: Bool = true
@@ -39,7 +50,12 @@ public final class ChargingHardware: ChargingHardwareControlling, @unchecked Sen
         self.smc = smc
         self.dryRun = dryRun
         self.log = log
-        self.capabilities = ChargingHardware.detectCapabilities(smc: smc)
+        let detection = ChargingHardware.detect(smc: smc)
+        capabilities = detection.capabilities
+        keyDiagnostics = detection.diagnostics
+        writesCH0C = detection.writesCH0C
+        log(ChargingHardware.environmentSummary(detection))
+        for note in detection.diagnostics { log("SMC: \(note)") }
     }
 
     public static func modelIdentifier() -> String {
@@ -51,31 +67,118 @@ public final class ChargingHardware: ChargingHardwareControlling, @unchecked Sen
         return String(cString: buf)
     }
 
-    public static func detectCapabilities(smc: SMC?) -> HardwareCapabilities {
-        #if arch(arm64)
-        let appleSilicon = true
-        #else
-        let appleSilicon = false
-        #endif
-        guard let smc else {
-            return HardwareCapabilities(chargingScheme: .none, adapterScheme: .none, hasMagSafeLED: false,
-                                        isAppleSilicon: appleSilicon, canWrite: geteuid() == 0,
-                                        modelIdentifier: modelIdentifier())
+    /// System firmware version, e.g. "mBoot-18000.161.10" (`IODeviceTree:/chosen`
+    /// `system-firmware-version`). The charging keys depend on it, so the helper logs it.
+    public static func firmwareVersion() -> String? {
+        let entry = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/chosen")
+        guard entry != IO_OBJECT_NULL else { return nil }
+        defer { IOObjectRelease(entry) }
+        guard let value = IORegistryEntryCreateCFProperty(entry, "system-firmware-version" as CFString,
+                                                          kCFAllocatorDefault, 0)?.takeRetainedValue() else {
+            return nil
         }
-        let charging: ChargingKeyScheme
-        if smc.hasKey("CHTE") { charging = .chte }
-        else if smc.hasKey("CH0B") && smc.hasKey("CH0C") { charging = .ch0bch0c }
-        else if smc.hasKey("CH0B") { charging = .ch0bch0c }
-        else { charging = .none }
+        let text: String?
+        if let data = value as? Data {
+            text = String(decoding: data.prefix { $0 != 0 }, as: UTF8.self)
+        } else {
+            text = value as? String
+        }
+        let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed?.isEmpty == false ? trimmed : nil
+    }
 
-        let adapter: AdapterKeyScheme
-        if smc.hasKey("CHIE") { adapter = .chie }
-        else if smc.hasKey("CH0I") { adapter = .ch0i }
-        else { adapter = .none }
+    public static func detectCapabilities(smc: SMC?) -> HardwareCapabilities {
+        detect(smc: smc).capabilities
+    }
 
-        return HardwareCapabilities(chargingScheme: charging, adapterScheme: adapter,
-                                    hasMagSafeLED: smc.hasKey("ACLC"), isAppleSilicon: appleSilicon,
-                                    canWrite: geteuid() == 0, modelIdentifier: modelIdentifier())
+    // MARK: Detection
+
+    /// Result of probing the control keys.
+    struct Detection {
+        var capabilities: HardwareCapabilities
+        var diagnostics: [String]
+        var writesCH0C: Bool
+        /// Key → format summary of the keys in use (for the startup log line).
+        var usedKeys: [String]
+    }
+
+    private static var isAppleSilicon: Bool {
+        #if arch(arm64)
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    static func detect(smc: SMC?) -> Detection {
+        guard let smc else {
+            return Detection(capabilities: HardwareCapabilities(chargingScheme: .none, adapterScheme: .none,
+                                                                hasMagSafeLED: false, isAppleSilicon: isAppleSilicon,
+                                                                canWrite: geteuid() == 0,
+                                                                modelIdentifier: modelIdentifier()),
+                             diagnostics: ["AppleSMC is not available"], writesCH0C: false, usedKeys: [])
+        }
+        return detect(probe: smc.probe, isAppleSilicon: isAppleSilicon, canWrite: geteuid() == 0,
+                      modelIdentifier: modelIdentifier())
+    }
+
+    /// Pure detection over a key lookup (unit-tested with fake key tables).
+    static func detect(probe: (String) -> SMCKeyProbe, isAppleSilicon: Bool, canWrite: Bool,
+                       modelIdentifier: String) -> Detection {
+        var diagnostics: [String] = []
+        var usedKeys: [String] = []
+        var statuses: [String: ControlKeyStatus] = [:]
+        func status(_ spec: ControlKeySpec) -> ControlKeyStatus {
+            if let known = statuses[spec.key] { return known }
+            let result = spec.evaluate(probe(spec.key))
+            statuses[spec.key] = result
+            if let note = result.diagnostic(for: spec.key) { diagnostics.append(note) }
+            if case .usable(let info) = result { usedKeys.append("\(spec.key) \(info.summary)") }
+            return result
+        }
+
+        // Charging inhibit: CHTE first (current firmware), then CH0B (+ CH0C) on older firmware.
+        var charging = ChargingKeyScheme.none
+        var writesCH0C = false
+        if status(.chte).isUsable {
+            charging = .chte
+        } else if status(.ch0b).isUsable {
+            charging = .ch0bch0c
+            writesCH0C = status(.ch0c).isUsable
+        }
+
+        // Adapter input disable: CHIE, then CH0I.
+        var adapter = AdapterKeyScheme.none
+        if status(.chie).isUsable { adapter = .chie }
+        else if status(.ch0i).isUsable { adapter = .ch0i }
+
+        let led = status(.aclc).isUsable
+
+        var unsupportedReason: String?
+        if charging == .none {
+            let chargingKeys = [ControlKeySpec.chte, .ch0b, .ch0c].compactMap { spec in
+                statuses[spec.key].map { (key: spec.key, status: $0) }
+            }
+            unsupportedReason = ControlKeyStatus.unsupportedReason(for: chargingKeys)
+        }
+
+        let capabilities = HardwareCapabilities(chargingScheme: charging, adapterScheme: adapter, hasMagSafeLED: led,
+                                                isAppleSilicon: isAppleSilicon, canWrite: canWrite,
+                                                modelIdentifier: modelIdentifier,
+                                                unsupportedReason: unsupportedReason)
+        return Detection(capabilities: capabilities, diagnostics: diagnostics, writesCH0C: writesCH0C,
+                         usedKeys: usedKeys)
+    }
+
+    /// "model Mac17,2, firmware mBoot-18000.161.10, macOS 26.6.2 (25G83); control keys: …"
+    private static func environmentSummary(_ detection: Detection) -> String {
+        let caps = detection.capabilities
+        let os = ProcessInfo.processInfo.operatingSystemVersionString
+            .replacingOccurrences(of: "Version ", with: "")
+            .replacingOccurrences(of: "Build ", with: "")
+        let keys = detection.usedKeys.isEmpty ? "none usable" : detection.usedKeys.joined(separator: "; ")
+        return "SMC: model \(caps.modelIdentifier.isEmpty ? "unknown" : caps.modelIdentifier), " +
+            "firmware \(firmwareVersion() ?? "unknown"), macOS \(os); control keys: \(keys)"
     }
 
     // MARK: Writing
@@ -98,7 +201,7 @@ public final class ChargingHardware: ChargingHardwareControlling, @unchecked Sen
         case .ch0bch0c:
             let v: UInt8 = enabled ? 0x00 : 0x02
             try write("CH0B", [v])
-            if smc?.hasKey("CH0C") == true || dryRun { try write("CH0C", [v]) }
+            if writesCH0C { try write("CH0C", [v]) }
         case .none:
             throw SMCError.keyNotFound("CHTE/CH0B")
         }

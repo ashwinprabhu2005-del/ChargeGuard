@@ -2,7 +2,8 @@ import Foundation
 import ChargeGuardShared
 import SMCKit
 
-/// Gathers the live inputs (IORegistry, IOPowerSources, SMC sensors, Low Power Mode) and hands
+/// Gathers the live inputs (IORegistry, IOPowerSources, SMC sensors, Low Power Mode, lid state,
+/// macOS Charge Limit) and hands
 /// them to the pure `BatterySnapshotParser`. Safe to call from any thread; never throws.
 enum BatteryReaderImpl {
     static func snapshot() -> BatterySnapshot {
@@ -13,6 +14,7 @@ enum BatteryReaderImpl {
                                            powerSources: powerSources,
                                            sensors: sensors,
                                            lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                                           system: SystemPowerState.read(),
                                            timestamp: Date())
     }
 
