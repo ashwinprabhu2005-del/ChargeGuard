@@ -43,6 +43,34 @@ final class LiveSMCReadTests: XCTestCase {
         XCTAssertThrowsError(try smc.read("Zq9!")) { error in
             XCTAssertEqual(error as? SMCError, .keyNotFound("Zq9!"))
         }
+        XCTAssertEqual(smc.probe("Zq9!"), .absent)
+    }
+
+    /// CH0J is read-protected on the M5 (for a normal user even its key info is refused):
+    /// that is "not permitted", not a write error.
+    func testReadProtectedKeyReportsAccessDenied() throws {
+        let smc = try liveSMC()
+        switch smc.probe("CH0J") {
+        case .absent, .placeholder, .failed:
+            throw XCTSkip("CH0J is not a read-protected key on this Mac")
+        case .accessDenied, .present:
+            break
+        }
+        do {
+            _ = try smc.read("CH0J")
+            throw XCTSkip("CH0J is readable here (running as root?)")
+        } catch let error as SMCError {
+            XCTAssertEqual(error, .accessDenied("CH0J"))
+        }
+    }
+
+    func testProbeReportsTheControlKeyFormatsOnTheTargetMac() throws {
+        let smc = try liveSMC()
+        guard case .present(let chte) = smc.probe("CHTE") else { throw XCTSkip("CHTE not present") }
+        XCTAssertEqual(chte.dataSize, 4)
+        XCTAssertEqual(chte.dataType, "ui32")
+        XCTAssertTrue(chte.isWritable)
+        XCTAssertNil(ChargingHardware.detectCapabilities(smc: smc).unsupportedReason)
     }
 
     func testReadChargeInhibitKey() throws {

@@ -13,7 +13,41 @@ enum StatusText {
     static let topUpWaitingForPower = "On battery — Top Up continues when plugged in"
     static let calibrationNeedsPower = "Plug in to continue calibration"
 
+    /// The generic line, or the detected reason (e.g. "Charge limiting is blocked by this
+    /// macOS/firmware version (CHTE is an empty placeholder)").
+    static func unsupported(_ capabilities: HardwareCapabilities) -> String {
+        capabilities.unsupportedReason ?? unsupported
+    }
+
     static func charging(to limit: Int) -> String { "Charging to \(limit)%" }
+
+    /// "Charging to 90% — macOS Charge Limit stops it at 80%"
+    static func charging(to limit: Int, cappedBySystemLimit systemLimit: Int) -> String {
+        "Charging to \(limit)% — macOS Charge Limit stops it at \(systemLimit)%"
+    }
+
+    /// Where macOS's own limit is set, for messages that ask the user to change it.
+    static let systemLimitSetting = "System Settings › Battery › Charge Limit"
+
+    /// "Top Up stops at 80% — set the macOS Charge Limit to 100% (System Settings › Battery › Charge Limit)"
+    static func topUpBlocked(bySystemLimit systemLimit: Int) -> String {
+        "Top Up stops at \(systemLimit)% — set the macOS Charge Limit to 100% (\(systemLimitSetting))"
+    }
+
+    /// "Calibration 1/5 — paused: macOS Charge Limit is 80%; set it to 100% (System Settings › …)"
+    static func calibrationBlocked(_ step: CalibrationStep, bySystemLimit systemLimit: Int) -> String {
+        calibration(step, "paused: macOS Charge Limit is \(systemLimit)%; set it to 100% (\(systemLimitSetting))")
+    }
+
+    /// Command rejection when macOS's own limit makes 100% unreachable.
+    static func systemLimitRejection(_ activity: String, systemLimit: Int) -> String {
+        "macOS is limiting the charge to \(systemLimit)%, so \(activity) can't reach 100% — set the Charge Limit to 100% first (\(systemLimitSetting))"
+    }
+
+    /// "Discharge paused while the lid is closed (now 91%, target 80%)"
+    static func dischargePausedLidClosed(to target: Int, now percent: Int) -> String {
+        "Discharge paused while the lid is closed (now \(percent)%, target \(target)%)"
+    }
 
     static func limitReached(_ limit: Int) -> String { "Charge limit reached (\(limit)%)" }
 

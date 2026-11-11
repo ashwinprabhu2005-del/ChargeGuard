@@ -4,8 +4,9 @@ import Foundation
 
 /// What the helper does when the Mac goes to sleep.
 public enum SleepBehavior: String, Codable, CaseIterable, Sendable, Identifiable {
-    /// Keep the current charging state. Battery may overshoot the limit a little if the
-    /// Mac falls asleep while actively charging.
+    /// Keep the current charging state. At or above the limit charging stays off while the
+    /// Mac sleeps; below it, charging continues unsupervised and can go well past the limit
+    /// (up to 100%) until the Mac wakes.
     case continueAsBefore
     /// Inhibit charging right before sleep, so the battery never charges while asleep.
     case stopChargingBeforeSleep
@@ -26,7 +27,7 @@ public enum SleepBehavior: String, Codable, CaseIterable, Sendable, Identifiable
     public var explanation: String {
         switch self {
         case .continueAsBefore:
-            return "Charging keeps its current state while the Mac sleeps. If the Mac falls asleep while charging, the battery can go a little above the limit."
+            return "Charging keeps its current state while the Mac sleeps. At or above the limit it stays off. If the Mac falls asleep while still charging toward the limit, ChargeGuard can't stop it until the Mac wakes, so a long sleep on power can charge the battery well past the limit, up to 100%."
         case .stopChargingBeforeSleep:
             return "Charging is paused right before sleep and resumes after wake, if needed. The limit is never exceeded during sleep."
         case .preventSleepUntilLimit:
@@ -154,9 +155,16 @@ public struct ScheduleEntry: Codable, Equatable, Hashable, Identifiable, Sendabl
     /// For `.setLimit`: the new limit (20...100). For `.pauseCharging`: minutes.
     public var value: Int
     public var name: String
+    /// When the Mac was asleep (or the helper not running) at the scheduled time, run the
+    /// entry as soon as possible afterwards, if that is within
+    /// `ScheduleEntry.catchUpWindow`. Off = the run is skipped.
+    public var runIfMissed: Bool
+
+    /// How late a missed run may still happen (see `runIfMissed`).
+    public static let catchUpWindow: TimeInterval = 2 * 60 * 60
 
     public init(id: UUID = UUID(), enabled: Bool = true, weekdays: Set<Int> = [], hour: Int = 8, minute: Int = 0,
-                action: ScheduleActionKind = .setLimit, value: Int = 80, name: String = "") {
+                action: ScheduleActionKind = .setLimit, value: Int = 80, name: String = "", runIfMissed: Bool = true) {
         self.id = id
         self.enabled = enabled
         self.weekdays = weekdays
@@ -165,9 +173,10 @@ public struct ScheduleEntry: Codable, Equatable, Hashable, Identifiable, Sendabl
         self.action = action
         self.value = value
         self.name = name
+        self.runIfMissed = runIfMissed
     }
 
-    enum CodingKeys: String, CodingKey { case id, enabled, weekdays, hour, minute, action, value, name }
+    enum CodingKeys: String, CodingKey { case id, enabled, weekdays, hour, minute, action, value, name, runIfMissed }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -179,6 +188,7 @@ public struct ScheduleEntry: Codable, Equatable, Hashable, Identifiable, Sendabl
         action = try c.decodeIfPresent(ScheduleActionKind.self, forKey: .action) ?? .setLimit
         value = try c.decodeIfPresent(Int.self, forKey: .value) ?? 80
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        runIfMissed = try c.decodeIfPresent(Bool.self, forKey: .runIfMissed) ?? true
     }
 
     public func validated() -> ScheduleEntry {
@@ -288,7 +298,47 @@ public struct ChargeConfig: Codable, Equatable, Sendable {
         ledOffWhileSleeping = try c.decodeIfPresent(Bool.self, forKey: .ledOffWhileSleeping) ?? d.ledOffWhileSleeping
         lowPowerMode = (try? c.decodeIfPresent(LowPowerModePolicy.self, forKey: .lowPowerMode)) ?? d.lowPowerMode
         lowPowerThreshold = try c.decodeIfPresent(Int.self, forKey: .lowPowerThreshold) ?? d.lowPowerThreshold
-        schedules = (try? c.decodeIfPresent([ScheduleEntry].self, forKey: .schedules)) ?? d.schedules
+        // Element by element: one entry this version can't read (e.g. an action added by a
+        // newer version) must not take every other schedule down with it.
+        schedules = (try? c.decodeIfPresent(LossyScheduleList.self, forKey: .schedules))?.entries ?? d.schedules
         historyEnabled = try c.decodeIfPresent(Bool.self, forKey: .historyEnabled) ?? d.historyEnabled
+    }
+}
+
+// MARK: - Lossy schedule decoding
+
+/// Decodes a schedule array element by element, skipping entries that fail to decode.
+struct LossyScheduleList: Decodable {
+    var entries: [ScheduleEntry] = []
+    var skipped = 0
+
+    /// Swallows one array element whatever it contains, so the container moves past it.
+    private struct Skip: Decodable { init(from decoder: Decoder) throws {} }
+
+    init(from decoder: Decoder) throws {
+        var container = try decoder.unkeyedContainer()
+        while !container.isAtEnd {
+            if let entry = try? container.decode(ScheduleEntry.self) {
+                entries.append(entry)
+                continue
+            }
+            skipped += 1
+            // A failed decode does not advance the container: consume the element. If even
+            // that fails, keep what was read so far rather than looping forever.
+            if (try? container.decodeNil()) == true { continue }
+            if (try? container.decode(Skip.self)) == nil { break }
+        }
+    }
+}
+
+extension ChargeConfig {
+    /// How many schedule entries in an encoded config (e.g. config.json or a `setConfig`
+    /// payload) this version cannot read. Decoding drops exactly these entries and keeps the
+    /// rest, so callers can log the loss.
+    public static func undecodableScheduleCount(in data: Data, decoder: JSONDecoder = JSONDecoder()) -> Int {
+        struct Probe: Decodable {
+            var schedules: LossyScheduleList?
+        }
+        return (try? decoder.decode(Probe.self, from: data))?.schedules?.skipped ?? 0
     }
 }

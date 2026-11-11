@@ -47,6 +47,13 @@ struct Harness {
     var reportsUnpluggedWhileAdapterDisabled = false
     /// When false, decisions are not copied into `state.applied*` (e.g. a failing write).
     var helperApplies = true
+    /// Live SMC adapter-input value reported in readings (nil = not reported, as on Macs
+    /// without the key).
+    var adapterInputDisabledReading: Bool?
+    /// Lid (clamshell) state reported in readings.
+    var lidClosed: Bool?
+    /// macOS's own Charge Limit reported in readings.
+    var systemChargeLimit: Int?
 
     private(set) var lastDecision: ControlDecision?
     /// Every event emitted by evaluations and commands, in order.
@@ -71,7 +78,9 @@ struct Harness {
         let charging = isChargingOverride ?? (pluggedIn && adapterOn && chargingOn && percent < 100)
         let full = fullyChargedOverride ?? (pluggedIn && adapterOn && percent >= 100)
         return BatteryReading(percent: percent, hardwarePercent: hardwarePercent, pluggedIn: reportedPlug,
-                              isCharging: charging, fullyCharged: full, temperatureC: temperature, timestamp: now)
+                              isCharging: charging, fullyCharged: full, temperatureC: temperature, timestamp: now,
+                              adapterInputDisabled: adapterInputDisabledReading, lidClosed: lidClosed,
+                              systemChargeLimit: systemChargeLimit)
     }
 
     // MARK: Driving the controller

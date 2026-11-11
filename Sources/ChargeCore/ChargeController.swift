@@ -12,6 +12,9 @@ public enum ControlEvent: Equatable, Sendable, CustomStringConvertible {
     case chargingResumed(Int)
     case dischargeStarted(automatic: Bool)
     case dischargeFinished(Int)
+    /// A forced discharge was ended because the battery level stopped dropping (the adapter
+    /// input key had no effect, another tool reset it, or the gauge is stuck).
+    case dischargeStalled(Int)
     case topUpStarted
     case topUpFinished
     case calibrationStarted
@@ -30,6 +33,8 @@ public enum ControlEvent: Equatable, Sendable, CustomStringConvertible {
         case .chargingResumed(let p): return "Charging resumed at \(p)%"
         case .dischargeStarted(let auto): return auto ? "Automatic discharge started" : "Discharge started"
         case .dischargeFinished(let p): return "Discharge finished at \(p)%"
+        case .dischargeStalled(let p):
+            return "Discharge stopped: the battery level stayed at \(p)% for \(Int(ProgressWatchdog.stallTimeout / 60)) minutes"
         case .topUpStarted: return "Top Up started"
         case .topUpFinished: return "Top Up finished"
         case .calibrationStarted: return "Calibration started"
@@ -128,8 +133,10 @@ public enum ChargeController {
                                            capabilities: capabilities, now: now)
     }
 
-    /// Schedule entries due at `now` (matching weekday/hour/minute, enabled, and not already
-    /// fired within the last 90 seconds). Marks the returned entries as fired in `state`.
+    /// Schedule entries due at `now`: enabled entries whose scheduled time (weekday/hour/minute)
+    /// is now, or — with `runIfMissed` — passed within the last `ScheduleEntry.catchUpWindow`
+    /// while nothing was checking (the Mac was asleep or the helper not running). Each
+    /// occurrence runs at most once, in chronological order. Marks them as fired in `state`.
     public static func dueSchedules(config: ChargeConfig, state: inout ControllerState, now: Date,
                                     calendar: Calendar) -> [ScheduleEntry] {
         ChargeControllerImpl.dueSchedules(config: config, state: &state, now: now, calendar: calendar)

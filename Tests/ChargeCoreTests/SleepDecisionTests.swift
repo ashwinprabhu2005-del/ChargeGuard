@@ -32,6 +32,36 @@ final class SleepDecisionTests: XCTestCase {
         assertHardware(asleep, charging: true, adapter: true)
     }
 
+    /// Unplugged above the limit, lid closed, then plugged in overnight: powerd doesn't wake
+    /// the Mac for that, so charging must already be off when it goes to sleep.
+    func testSleepingOnBatteryAboveTheLimitLeavesChargingOff() {
+        var h = Harness(percent: 85, pluggedIn: false)
+        XCTAssertEqual(h.sleep().chargingEnabled, false)
+        h.pluggedIn = true
+        XCTAssertFalse(h.reading.isCharging, "the adapter connected during sleep doesn't charge")
+    }
+
+    func testSleepingAtTheLimitLeavesChargingOffWhateverTheSleepBehavior() {
+        for behavior in SleepBehavior.allCases {
+            var h = Harness(percent: 80) { $0.sleepBehavior = behavior }
+            XCTAssertFalse(h.sleep().chargingEnabled, "\(behavior)")
+        }
+    }
+
+    func testTopUpKeepsChargingThroughSleepAboveTheLimit() {
+        var h = Harness(percent: 90)
+        h.command(.startTopUp)
+        h.evaluate()
+        XCTAssertTrue(h.sleep().chargingEnabled, "the user asked to charge past the limit")
+    }
+
+    func testCalibrationChargeStepKeepsChargingThroughSleepAboveTheLimit() {
+        var h = Harness(percent: 90)
+        h.command(.startCalibration)
+        h.evaluate()
+        XCTAssertTrue(h.sleep().chargingEnabled)
+    }
+
     func testStopChargingBeforeSleep() {
         var h = Harness(percent: 50) { $0.sleepBehavior = .stopChargingBeforeSleep }
         XCTAssertTrue(h.evaluate().chargingEnabled)
@@ -121,6 +151,11 @@ final class SleepDecisionTests: XCTestCase {
             }
             if asleep.mode == .discharging {
                 XCTAssertFalse(asleep.chargingEnabled, "a suspended discharge must not start charging")
+            }
+            let percent = min(max(h.reading.effectivePercent(useHardware: config.useHardwarePercentage), 0), 100)
+            if config.controlEnabled && h.capabilities.supportsChargeLimit && config.hasLimit
+                && percent >= config.chargeLimit && !h.state.topUpActive && h.state.calibration == nil {
+                XCTAssertFalse(asleep.chargingEnabled, "iteration \(iteration): never charge past the limit asleep")
             }
         }
     }

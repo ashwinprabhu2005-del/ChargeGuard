@@ -61,16 +61,24 @@ enum OutputPolicy {
     /// Hardware state for the moment the system goes to sleep. The helper cannot supervise a
     /// sleeping Mac, so a forced discharge must never continue into sleep: the adapter is
     /// always re-enabled, and charging stays off when we were discharging (the battery is
-    /// above its target). Activity flags are untouched so the work resumes after wake.
-    static func sleepAdjusted(_ decision: ControlDecision, context ctx: EvaluationContext) -> ControlDecision {
+    /// above its target). At or above the limit charging is always off for sleep — the
+    /// adapter may be connected while the Mac sleeps — unless the user explicitly asked to
+    /// charge past it (Top Up, calibration). Activity flags are untouched so the work resumes
+    /// after wake.
+    static func sleepAdjusted(_ decision: ControlDecision, context ctx: EvaluationContext,
+                              state: ControllerState) -> ControlDecision {
         var sleeping = decision
         let config = ctx.config
         if !sleeping.adapterEnabled {
             sleeping.adapterEnabled = true
             sleeping.chargingEnabled = false
         }
-        if config.controlEnabled && ctx.capabilities.supportsChargeLimit
-            && config.sleepBehavior == .stopChargingBeforeSleep {
+        let controlling = config.controlEnabled && ctx.capabilities.supportsChargeLimit
+        if controlling && config.sleepBehavior == .stopChargingBeforeSleep {
+            sleeping.chargingEnabled = false
+        }
+        if controlling && config.hasLimit && ctx.percent >= ctx.limit
+            && !state.topUpActive && state.calibration == nil {
             sleeping.chargingEnabled = false
         }
         // `.system` here means macOS owns the LED (control off, no LED hardware): leave it.

@@ -97,6 +97,39 @@ final class ChargeConfigCodingTests: XCTestCase {
         XCTAssertEqual(c.schedules, [])
     }
 
+    /// One entry this version can't read (e.g. an action from a newer version) must not
+    /// drop every schedule — the empty list would then be saved back over the file.
+    func testOneUndecodableScheduleKeepsTheOthers() throws {
+        let json = #"""
+        {"chargeLimit": 70, "schedules": [
+            {"hour": 7, "minute": 30, "action": "topUp", "name": "Before work"},
+            {"hour": 9, "action": "teleport", "name": "From the future"},
+            null,
+            42,
+            {"hour": "late", "action": "setLimit"},
+            {"hour": 22, "action": "setLimit", "value": 60, "name": "Night"}
+        ]}
+        """#
+        let c = try decode(json)
+        XCTAssertEqual(c.chargeLimit, 70)
+        XCTAssertEqual(c.schedules.map(\.name), ["Before work", "Night"])
+        XCTAssertEqual(c.schedules.map(\.action), [.topUp, .setLimit])
+        XCTAssertEqual(ChargeConfig.undecodableScheduleCount(in: Data(json.utf8)), 4)
+    }
+
+    func testUndecodableScheduleCountIsZeroForCleanOrMissingLists() throws {
+        XCTAssertEqual(ChargeConfig.undecodableScheduleCount(in: Data("{}".utf8)), 0)
+        XCTAssertEqual(ChargeConfig.undecodableScheduleCount(in: Data(#"{"schedules": []}"#.utf8)), 0)
+        var c = ChargeConfig()
+        c.schedules = [ScheduleEntry(), ScheduleEntry(action: .topUp)]
+        XCTAssertEqual(ChargeConfig.undecodableScheduleCount(in: try JSONEncoder().encode(c)), 0)
+        XCTAssertEqual(ChargeConfig.undecodableScheduleCount(in: Data("not json".utf8)), 0)
+    }
+
+    func testContinueAsBeforeExplanationIsHonestAboutSleep() {
+        XCTAssertTrue(SleepBehavior.continueAsBefore.explanation.contains("up to 100%"))
+    }
+
     func testRoundTripPreservesEveryField() throws {
         var c = ChargeConfig()
         c.controlEnabled = false
@@ -137,6 +170,14 @@ final class ScheduleEntryTests: XCTestCase {
         XCTAssertEqual(e.action, .discharge)
         XCTAssertEqual(e.value, 80)
         XCTAssertEqual(e.name, "")
+        XCTAssertTrue(e.runIfMissed, "entries saved before the option existed catch up missed runs")
+    }
+
+    func testRunIfMissedRoundTrips() throws {
+        let e = ScheduleEntry(hour: 7, minute: 30, action: .topUp, runIfMissed: false)
+        let decoded = try JSONDecoder().decode(ScheduleEntry.self, from: JSONEncoder().encode(e))
+        XCTAssertFalse(decoded.runIfMissed)
+        XCTAssertEqual(decoded, e)
     }
 
     func testEmptyEntryGetsAFreshID() throws {

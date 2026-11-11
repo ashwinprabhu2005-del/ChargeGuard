@@ -9,7 +9,8 @@ import ChargeGuardShared
 ///  4. Top Up                  → charge to 100% until unplugged (heat protection still applies)
 ///  5. discharge               → adapter off until the target, then fall through
 ///  6. pause                   → charging off until the pause ends
-///  7. on battery              → nothing to inhibit
+///  7. on battery              → charging held off at/above the limit (adapter may be
+///                                connected while the Mac sleeps), otherwise allowed
 ///  8. heat protection         → charging off while hot (with hysteresis)
 ///  9. limit / sailing / automatic discharge / debounce
 /// 10. limit 100%              → plain charging
@@ -27,8 +28,8 @@ enum DecisionEngine {
 
         // 2.
         guard ctx.capabilities.supportsChargeLimit else {
-            return Outcome(chargingEnabled: true, mode: .unsupported, message: StatusText.unsupported,
-                           led: .systemControlled)
+            return Outcome(chargingEnabled: true, mode: .unsupported,
+                           message: StatusText.unsupported(ctx.capabilities), led: .systemControlled)
         }
 
         // 3.
@@ -46,10 +47,13 @@ enum DecisionEngine {
                            message: StatusText.paused(until: until, now: ctx.now), led: .holding)
         }
 
-        // 7.
+        // 7. Inhibiting charging on battery has no immediate effect, but it decides what
+        //    happens when the adapter is connected while the helper can't react (the Mac is
+        //    asleep and doesn't wake for it): at or above the limit nothing must charge.
         guard ctx.pluggedIn else {
             if ctx.percent < ctx.config.sailingLowerBound { state.sailingHold = false }
-            return Outcome(chargingEnabled: true, mode: .onBattery, message: StatusText.onBattery, led: .holding)
+            let holds = LimitRule.holdsChargingOnBattery(ctx, state: state)
+            return Outcome(chargingEnabled: !holds, mode: .onBattery, message: StatusText.onBattery, led: .holding)
         }
 
         // 8.

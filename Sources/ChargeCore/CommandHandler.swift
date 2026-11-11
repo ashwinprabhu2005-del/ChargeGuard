@@ -16,7 +16,7 @@ enum CommandHandler {
                       capabilities: HardwareCapabilities, now: Date) -> CommandResult {
         switch command {
         case .startTopUp:
-            return startTopUp(config: config, state: &state, capabilities: capabilities)
+            return startTopUp(config: config, state: &state, reading: reading, capabilities: capabilities)
         case .stopTopUp:
             return stopTopUp(state: &state)
         case .startDischarge:
@@ -45,11 +45,12 @@ enum CommandHandler {
 
     // MARK: Top Up
 
-    private static func startTopUp(config: ChargeConfig, state: inout ControllerState,
+    private static func startTopUp(config: ChargeConfig, state: inout ControllerState, reading: BatteryReading?,
                                    capabilities: HardwareCapabilities) -> CommandResult {
         if let rejection = rejectUnlessControllable(config: config, state: state, capabilities: capabilities) {
             return rejection
         }
+        if let rejection = rejectIfSystemLimitBlocks("Top Up", reading: reading) { return rejection }
         if state.topUpActive { return CommandResult(ok: true, message: "Top Up is already running") }
         state.topUpActive = true
         DischargeRule.finish(&state)
@@ -117,6 +118,7 @@ enum CommandHandler {
         if let running = state.calibration {
             return CommandResult(ok: true, message: "Calibration is already running (step \(running.step.index)/\(CalibrationStep.allCases.count))")
         }
+        if let rejection = rejectIfSystemLimitBlocks("calibration", reading: reading) { return rejection }
         state.calibration = CalibrationState(step: .chargeToFull, startedAt: now, stepStartedAt: now)
         state.topUpActive = false
         DischargeRule.finish(&state)
@@ -211,14 +213,22 @@ enum CommandHandler {
     private static func rejectUnlessControllable(config: ChargeConfig, state: ControllerState,
                                                  capabilities: HardwareCapabilities) -> CommandResult? {
         guard config.controlEnabled else { return Rejection.controlOff }
-        guard capabilities.supportsChargeLimit else { return Rejection.unsupported }
+        guard capabilities.supportsChargeLimit else {
+            return CommandResult(ok: false, message: StatusText.unsupported(capabilities))
+        }
         guard state.calibration == nil else { return Rejection.calibrationRunning }
         return nil
     }
 
+    /// macOS's own Charge Limit (below 100%) stops charging before 100%: an activity that
+    /// needs a full battery would wait forever, so it is refused with the fix.
+    private static func rejectIfSystemLimitBlocks(_ activity: String, reading: BatteryReading?) -> CommandResult? {
+        guard let systemLimit = reading?.systemChargeLimit, (1..<100).contains(systemLimit) else { return nil }
+        return CommandResult(ok: false, message: StatusText.systemLimitRejection(activity, systemLimit: systemLimit))
+    }
+
     private enum Rejection {
         static let controlOff = CommandResult(ok: false, message: "Charge control is off — turn it on first")
-        static let unsupported = CommandResult(ok: false, message: StatusText.unsupported)
         static let noDischarge = CommandResult(ok: false, message: "This Mac doesn't support discharging while plugged in")
         static let calibrationRunning = CommandResult(ok: false, message: "Calibration is running — cancel it first")
     }

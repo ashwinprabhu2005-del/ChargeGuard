@@ -8,7 +8,11 @@ public enum SMCError: Error, LocalizedError, Equatable {
     case keyNotFound(String)
     case callFailed(key: String, code: Int32)
     case smcResult(key: String, code: UInt8)
+    /// A write was refused for lack of privileges (the helper must run as root).
     case notPrivileged(String)
+    /// Reading the key (or its key info) was refused (`kIOReturnNotPrivileged` on a read):
+    /// a read-protected key, or one gated by macOS/firmware even for root.
+    case accessDenied(String)
     case sizeMismatch(key: String, expected: Int, got: Int)
 
     public var errorDescription: String? {
@@ -19,6 +23,7 @@ public enum SMCError: Error, LocalizedError, Equatable {
         case .callFailed(let k, let c): return "SMC call for '\(k)' failed (kern_return 0x\(String(UInt32(bitPattern: c), radix: 16)))"
         case .smcResult(let k, let c): return "SMC returned error 0x\(String(c, radix: 16)) for '\(k)'"
         case .notPrivileged(let k): return "Writing SMC key '\(k)' requires root privileges"
+        case .accessDenied(let k): return "Reading SMC key '\(k)' is not permitted (read-protected or blocked by macOS)"
         case .sizeMismatch(let k, let e, let g): return "SMC key '\(k)' expects \(e) bytes, got \(g)"
         }
     }
@@ -30,6 +35,40 @@ public struct SMCKeyInfo: Equatable, Sendable {
     /// Four-character type code, e.g. "ui8 ", "flt ", "hex_".
     public let dataType: String
     public let attributes: UInt8
+
+    public init(key: String, dataSize: Int, dataType: String, attributes: UInt8) {
+        self.key = key
+        self.dataSize = dataSize
+        self.dataType = dataType
+        self.attributes = attributes
+    }
+
+    /// Attribute bit: the key can be written. CHTE/CHIE/ACLC read 0xD4 on the M5; read-only
+    /// keys such as CH0J (0x84) and CHLS (0x94) lack it.
+    public static let writableAttribute: UInt8 = 0x40
+
+    public var isWritable: Bool { attributes & SMCKeyInfo.writableAttribute != 0 }
+
+    /// "ui32, 4 bytes, attributes 0xd4" (for logs and diagnostics).
+    public var summary: String {
+        let type = dataType.trimmingCharacters(in: .whitespaces)
+        let bytes = dataSize == 1 ? "1 byte" : "\(dataSize) bytes"
+        return "\(type.isEmpty ? "?" : type), \(bytes), attributes 0x\(String(format: "%02x", attributes))"
+    }
+}
+
+/// What the SMC says about a key, without collapsing unusual answers into "not found".
+public enum SMCKeyProbe: Equatable, Sendable {
+    /// The key exists with a non-zero size.
+    case present(SMCKeyInfo)
+    /// The key exists but its data size is zero (a firmware placeholder).
+    case placeholder(SMCKeyInfo)
+    /// The key info lookup was refused (`kIOReturnNotPrivileged`).
+    case accessDenied
+    /// No such key.
+    case absent
+    /// Any other failure (description for logs).
+    case failed(String)
 }
 
 /// A raw SMC value with typed decoding helpers.
@@ -146,10 +185,16 @@ public final class SMC: @unchecked Sendable {
 
     // MARK: Low level
 
+    /// One SMC call. `kIOReturnNotPrivileged` means different things for writes (not root)
+    /// and for key-info/read/index commands (a read-protected or OS-gated key), so it is
+    /// reported per command.
     private func call(_ input: inout CSMCParam, key: String) throws -> CSMCParam {
         var output = CSMCParam()
         let kr = csmc_call(connection, &input, &output)
-        if kr == kIOReturnNotPrivileged { throw SMCError.notPrivileged(key) }
+        if kr == kIOReturnNotPrivileged {
+            if input.data8 == UInt8(CSMC_CMD_WRITE_BYTES) { throw SMCError.notPrivileged(key) }
+            throw SMCError.accessDenied(key)
+        }
         guard kr == KERN_SUCCESS else { throw SMCError.callFailed(key: key, code: kr) }
         return output
     }
@@ -162,21 +207,49 @@ public final class SMC: @unchecked Sendable {
 
     private func keyInfoLocked(_ code: UInt32, key: String) throws -> SMCKeyInfo {
         if let cached = infoCache[code] { return cached }
+        let info = try rawKeyInfoLocked(code, key: key)
+        // A zero-size key is a firmware placeholder (reported for CHTE/CH0B/CH0C with the
+        // macOS 26.7 / 27 firmware): unusable, so it counts as missing.
+        guard info.dataSize > 0 else { throw SMCError.keyNotFound(key) }
+        infoCache[code] = info
+        return info
+    }
+
+    /// Key info exactly as the SMC reports it (zero sizes included). Not cached.
+    private func rawKeyInfoLocked(_ code: UInt32, key: String) throws -> SMCKeyInfo {
         var input = CSMCParam()
         input.key = code
         input.data8 = UInt8(CSMC_CMD_READ_KEYINFO)
         let out = try call(&input, key: key)
         if out.result == 0x84 { throw SMCError.keyNotFound(key) }
         guard out.result == 0 else { throw SMCError.smcResult(key: key, code: out.result) }
-        let info = SMCKeyInfo(key: key, dataSize: Int(out.keyInfo.dataSize),
-                              dataType: SMC.string(fromFourCC: out.keyInfo.dataType),
-                              attributes: out.keyInfo.dataAttributes)
-        guard info.dataSize > 0 else { throw SMCError.keyNotFound(key) }
-        infoCache[code] = info
-        return info
+        return SMCKeyInfo(key: key, dataSize: Int(out.keyInfo.dataSize),
+                          dataType: SMC.string(fromFourCC: out.keyInfo.dataType),
+                          attributes: out.keyInfo.dataAttributes)
     }
 
     public func hasKey(_ key: String) -> Bool { (try? keyInfo(key)) != nil }
+
+    /// Distinguishes a missing key from a placeholder, a refused lookup and other failures
+    /// (capability detection and diagnostics). Read-only.
+    public func probe(_ key: String) -> SMCKeyProbe {
+        let code: UInt32
+        do { code = try SMC.fourCC(key) } catch { return .failed("invalid key name") }
+        lock.lock(); defer { lock.unlock() }
+        if let cached = infoCache[code] { return .present(cached) }
+        do {
+            let info = try rawKeyInfoLocked(code, key: key)
+            guard info.dataSize > 0 else { return .placeholder(info) }
+            infoCache[code] = info
+            return .present(info)
+        } catch SMCError.keyNotFound {
+            return .absent
+        } catch SMCError.accessDenied {
+            return .accessDenied
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
 
     public func read(_ key: String) throws -> SMCValue {
         let code = try SMC.fourCC(key)

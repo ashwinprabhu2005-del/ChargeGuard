@@ -6,11 +6,17 @@ import ChargeGuardShared
 ///
 /// Returns nil when no calibration is running, or when it finished/was cancelled during this
 /// evaluation (the caller then falls through to the normal rules).
+///
+/// Charge and discharge steps are supervised by `ProgressWatchdog`: a step whose percentage
+/// stops moving (macOS holding the charge, adapter key without effect, stuck gauge) cancels
+/// the calibration instead of keeping the Mac awake forever. Pauses on purpose (unplugged,
+/// battery hot, lid closed, macOS Charge Limit) don't keep the Mac awake and don't count.
 enum CalibrationRule {
     private enum StepResult {
         case stay(Outcome)
         case advance(to: CalibrationStep)
         case finished
+        case cancelled(String)
     }
 
     static func evaluate(_ ctx: EvaluationContext, state: inout ControllerState,
@@ -43,8 +49,14 @@ enum CalibrationRule {
             return run(ctx, calibration: calibration, state: &state, events: &events)
         case .finished:
             state.calibration = nil
+            state.progressWatch = nil
             state.lastCalibrationDate = ctx.now
             events.append(.calibrationFinished)
+            return nil
+        case .cancelled(let reason):
+            state.calibration = nil
+            state.progressWatch = nil
+            events.append(.calibrationCancelled(reason))
             return nil
         }
     }
@@ -54,24 +66,24 @@ enum CalibrationRule {
         switch calibration.step {
         case .chargeToFull:
             if ctx.isFull { return .advance(to: .dischargeToLow) }
-            return .stay(chargeTowardFull(.chargeToFull, detail: "charging to 100%", ctx, state: &state, events: &events))
+            return chargeTowardFull(.chargeToFull, detail: "charging to 100%", ctx, state: &state, events: &events)
 
         case .dischargeToLow:
             let target = max(CGConstants.calibrationLowPercent, CGConstants.dischargeFloorPercent)
             // Without the adapter connected the battery drains on its own; same check.
             if ctx.percent <= target { return .advance(to: .rechargeToFull) }
-            return .stay(discharge(.dischargeToLow, to: target))
+            return discharge(.dischargeToLow, to: target, ctx, state: &state)
 
         case .rechargeToFull:
             if ctx.isFull { return .advance(to: .holdAtFull) }
-            return .stay(chargeTowardFull(.rechargeToFull, detail: "charging to 100%", ctx, state: &state, events: &events))
+            return chargeTowardFull(.rechargeToFull, detail: "charging to 100%", ctx, state: &state, events: &events)
 
         case .holdAtFull:
             return holdAtFull(ctx, calibration: &calibration, state: &state, events: &events)
 
         case .dischargeToLimit:
             if ctx.percent <= ctx.dischargeTarget { return .finished }
-            return .stay(discharge(.dischargeToLimit, to: ctx.dischargeTarget))
+            return discharge(.dischargeToLimit, to: ctx.dischargeTarget, ctx, state: &state)
         }
     }
 
@@ -81,6 +93,7 @@ enum CalibrationRule {
                                    state: inout ControllerState, events: inout [ControlEvent]) -> StepResult {
         guard ctx.pluggedIn else {
             calibration.holdStartedAt = nil
+            ProgressWatchdog.pause(&state)
             return .stay(waitingForPower())
         }
 
@@ -90,8 +103,8 @@ enum CalibrationRule {
             started = holdStart
         } else {
             guard ctx.isFull else {
-                return .stay(chargeTowardFull(.holdAtFull, detail: "charging back to 100%", ctx, state: &state,
-                                              events: &events))
+                return chargeTowardFull(.holdAtFull, detail: "charging back to 100%", ctx, state: &state,
+                                        events: &events)
             }
             calibration.holdStartedAt = ctx.now
             started = ctx.now
@@ -113,25 +126,51 @@ enum CalibrationRule {
                              led: .holding, wake: .calibration))
     }
 
-    /// Charge steps: charging and adapter enabled, unless unplugged or the battery is hot.
+    /// Charge steps: charging and adapter enabled, unless unplugged, the battery is hot or
+    /// macOS's own Charge Limit makes 100% unreachable.
     private static func chargeTowardFull(_ step: CalibrationStep, detail: String, _ ctx: EvaluationContext,
-                                         state: inout ControllerState, events: inout [ControlEvent]) -> Outcome {
-        guard ctx.pluggedIn else { return waitingForPower() }
-        if HeatRule.holdsCharging(ctx, state: &state, events: &events) {
-            return Outcome(chargingEnabled: false, mode: .heatProtection,
-                           message: StatusText.calibrationHot(step, ctx.reading.temperatureC), led: .holding,
-                           wake: .calibration)
+                                         state: inout ControllerState, events: inout [ControlEvent]) -> StepResult {
+        guard ctx.pluggedIn else {
+            ProgressWatchdog.pause(&state)
+            return .stay(waitingForPower())
         }
-        return Outcome(chargingEnabled: true, mode: .calibrating, message: StatusText.calibration(step, detail),
-                       led: .charging, wake: .calibration)
+        if let systemLimit = ctx.systemChargeLimit {
+            ProgressWatchdog.pause(&state)
+            return .stay(Outcome(chargingEnabled: true, mode: .calibrating,
+                                 message: StatusText.calibrationBlocked(step, bySystemLimit: systemLimit),
+                                 led: .chargingIfDrawing))
+        }
+        if HeatRule.holdsCharging(ctx, state: &state, events: &events) {
+            ProgressWatchdog.pause(&state)
+            return .stay(Outcome(chargingEnabled: false, mode: .heatProtection,
+                                 message: StatusText.calibrationHot(step, ctx.reading.temperatureC), led: .holding,
+                                 wake: .calibration))
+        }
+        if ProgressWatchdog.isStalled(watchActivity(step), .rising, ctx, state: &state) {
+            return .cancelled("the battery stopped charging at \(ctx.percent)% — check Optimized Battery Charging and the Charge Limit in System Settings › Battery")
+        }
+        return .stay(Outcome(chargingEnabled: true, mode: .calibrating, message: StatusText.calibration(step, detail),
+                             led: .charging, wake: .calibration))
     }
 
-    /// Discharge steps: adapter input off, charging off.
-    private static func discharge(_ step: CalibrationStep, to target: Int) -> Outcome {
-        Outcome(chargingEnabled: false, adapterEnabled: false, mode: .calibrating,
-                message: StatusText.calibration(step, "discharging to \(target)%"), led: .discharging,
-                wake: .calibration)
+    /// Discharge steps: adapter input off, charging off — paused while the lid is closed.
+    private static func discharge(_ step: CalibrationStep, to target: Int, _ ctx: EvaluationContext,
+                                  state: inout ControllerState) -> StepResult {
+        if ctx.lidClosed {
+            ProgressWatchdog.pause(&state)
+            return .stay(Outcome(chargingEnabled: false, mode: .calibrating,
+                                 message: StatusText.calibration(step, "paused while the lid is closed"),
+                                 led: .holding))
+        }
+        if ProgressWatchdog.isStalled(watchActivity(step), .falling, ctx, state: &state) {
+            return .cancelled("the battery level stopped dropping at \(ctx.percent)%")
+        }
+        return .stay(Outcome(chargingEnabled: false, adapterEnabled: false, mode: .calibrating,
+                             message: StatusText.calibration(step, "discharging to \(target)%"), led: .discharging,
+                             wake: .calibration))
     }
+
+    private static func watchActivity(_ step: CalibrationStep) -> String { "calibration.\(step.rawValue)" }
 
     /// A charge step needs the adapter. Keeping the Mac awake would only drain the battery
     /// while waiting for the user, so no wake reason here.

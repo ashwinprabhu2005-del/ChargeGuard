@@ -9,10 +9,14 @@ import SMCKit
 ///  - `PSTR` flt: total system power in W.
 ///  - `PDTR` flt: power delivered by the adapter input in W (≈0.0004 on battery).
 ///  - `AC-W` si8: −1 while no adapter is attached (observed on battery). Assumed to hold the
-///    index of the port that supplies power otherwise — not verifiable without plugging in.
+///    (1-based) index of the port that supplies power otherwise; batt counts only values > 0
+///    as plugged in, and so does `BatterySnapshotParser`.
 ///  - `VD0R` flt: DC-in voltage in V (≈0.04 V on battery). Assumed to stay at the negotiated
 ///    voltage while the input is disabled with `CHIE`, because the USB-PD contract remains.
-///  - `CHIE` hex_: 0x00 = adapter input enabled, 0x08 = disabled (forced discharge).
+///  - `CHIE` hex_: 0x00 = adapter input enabled, 0x08 = disabled (forced discharge). Exposed
+///    as `BatterySnapshot.adapterInputDisabled` so the controller knows when plug readings
+///    are unreliable, whoever disabled the input. (Older firmware's `CH0I` is not read: its
+///    meaning on unknown models is unverified, and nil safely means "unknown".)
 struct SMCSensorValues: Equatable, Sendable {
     var batteryTemperatureC: Double?
     var systemPowerW: Double?

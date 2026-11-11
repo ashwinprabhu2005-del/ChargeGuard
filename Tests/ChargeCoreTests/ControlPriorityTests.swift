@@ -57,14 +57,56 @@ final class ControlPriorityTests: XCTestCase {
         assertHardware(h.advance(10), charging: true, adapter: true)
     }
 
-    func testOnBatteryKeepsChargingEnabledAndDoesNotDischarge() {
+    /// Above the limit on battery charging stays inhibited: if the adapter is connected while
+    /// the Mac sleeps (powerd does not wake it for that), nothing may charge past the limit.
+    func testOnBatteryAboveTheLimitHoldsChargingOffAndDoesNotDischarge() {
         var h = Harness(percent: 95, pluggedIn: false) { $0.automaticDischarge = true }
         let d = h.evaluate()
         XCTAssertEqual(d.mode, .onBattery)
         XCTAssertEqual(d.message, "On battery")
-        assertHardware(d, charging: true, adapter: true)
+        assertHardware(d, charging: false, adapter: true)
         XCTAssertFalse(d.preventIdleSleep)
         XCTAssertFalse(h.state.dischargeActive)
+    }
+
+    func testOnBatteryAtTheLimitHoldsChargingOff() {
+        var h = Harness(percent: 80, pluggedIn: false)
+        assertHardware(h.evaluate(), charging: false, adapter: true)
+    }
+
+    func testOnBatteryBelowTheLimitKeepsChargingEnabled() {
+        var h = Harness(percent: 79, pluggedIn: false)
+        let d = h.evaluate()
+        XCTAssertEqual(d.mode, .onBattery)
+        assertHardware(d, charging: true, adapter: true)
+    }
+
+    func testOnBatteryWithoutALimitKeepsChargingEnabled() {
+        var h = Harness(limit: 100, percent: 95, pluggedIn: false)
+        assertHardware(h.evaluate(), charging: true, adapter: true)
+    }
+
+    func testOnBatteryInsideTheSailingBandHoldsChargingOff() {
+        var h = Harness(percent: 78, pluggedIn: false) { $0.sailingMode = true } // lower bound 75
+        h.state.sailingHold = true
+        XCTAssertFalse(h.evaluate().chargingEnabled, "replugging inside the band must not charge")
+        h.percent = 75
+        XCTAssertTrue(h.advance(60).chargingEnabled, "at the lower bound charging may resume")
+        h.state.sailingHold = false
+        h.percent = 78
+        XCTAssertTrue(h.advance(60).chargingEnabled, "below the limit without a sailing hold")
+    }
+
+    /// Unplug above the limit and plug back in: charging never turns on in between.
+    func testUnplugAndReplugAboveTheLimitNeverEnablesCharging() {
+        var h = Harness(percent: 85)
+        XCTAssertFalse(h.evaluate().chargingEnabled)
+        h.pluggedIn = false
+        XCTAssertFalse(h.advance(60).chargingEnabled)
+        h.pluggedIn = true
+        let replugged = h.advance(60)
+        XCTAssertEqual(replugged.mode, .limitReached)
+        XCTAssertFalse(replugged.chargingEnabled)
     }
 
     func testOnBatteryResetsSailingHoldOnlyBelowLowerBound() {
