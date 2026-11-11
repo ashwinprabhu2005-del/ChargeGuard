@@ -10,13 +10,13 @@ enum AppSurface {
 
 // Refresh scheduling.
 //
-//  - popover or main window visible  → every 2 s (live dashboard feel)
+//  - popover or main window visible  → every 5 s (power-source events still update instantly)
 //  - otherwise, background updates on → every `prefs.refreshIntervalSeconds`
 //  - otherwise                        → every 60 s (keeps the menu bar icon roughly current)
 //
 // Plug/unplug events (IOPowerSources) and wake from sleep trigger an immediate refresh.
 extension AppModel {
-    static let visibleRefreshInterval: TimeInterval = 2
+    static let visibleRefreshInterval: TimeInterval = 5
     static let idleRefreshInterval: TimeInterval = 60
 
     var desiredRefreshInterval: TimeInterval {

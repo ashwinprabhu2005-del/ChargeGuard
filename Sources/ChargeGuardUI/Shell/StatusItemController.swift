@@ -30,10 +30,8 @@ final class StatusItemController: NSObject {
         popover.behavior = .transient
         popover.animates = true
         popover.delegate = self
-        let hosting = NSHostingController(rootView: PopoverView(model: model))
-        // Let the popover follow the SwiftUI content height (rows are optional).
-        hosting.sizingOptions = [.preferredContentSize]
-        popover.contentViewController = hosting
+        // The popover's SwiftUI content is created on open and released on close, so a closed
+        // popover never re-renders when the model refreshes in the background.
 
         update()
         observeModel()
@@ -90,6 +88,12 @@ final class StatusItemController: NSObject {
         guard let button = statusItem.button, !popover.isShown else { return }
         // Follow the app's appearance preference (nil = system).
         popover.appearance = NSApp.appearance
+        if popover.contentViewController == nil {
+            let hosting = NSHostingController(rootView: PopoverView(model: model))
+            // Let the popover follow the SwiftUI content height (rows are optional).
+            hosting.sizingOptions = [.preferredContentSize]
+            popover.contentViewController = hosting
+        }
         NSApp.activate()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
@@ -127,6 +131,11 @@ extension StatusItemController: NSPopoverDelegate {
         if let monitor = outsideClickMonitor {
             NSEvent.removeMonitor(monitor)
             outsideClickMonitor = nil
+        }
+        // Drop the SwiftUI tree once the close animation is done (see init).
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.popover.isShown else { return }
+            self.popover.contentViewController = nil
         }
     }
 }

@@ -2,8 +2,10 @@ import AppKit
 import SwiftUI
 import ChargeGuardShared
 
-/// Creates (once) and shows the main window. The window is reused: closing it only orders it
-/// out, so reopening is instant and keeps the selected page.
+/// Creates and shows the main window. Closing it releases the window and its SwiftUI tree, so a
+/// closed window costs no CPU (SwiftUI would otherwise keep re-rendering the hidden dashboard on
+/// every model refresh). Reopening rebuilds it at the saved frame; the selected page lives in
+/// the model, so it is kept.
 @MainActor
 final class MainWindowController: NSObject, NSWindowDelegate {
     static let autosaveName = "ChargeGuardMainWindow"
@@ -87,5 +89,16 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         model.setSurfaceVisible(.window, false)
         // Closing the window ends the onboarding sheet too; it reappears next launch until done.
         if model.showOnboarding { model.showOnboarding = false }
+        if let occlusionObserver {
+            NotificationCenter.default.removeObserver(occlusionObserver)
+            self.occlusionObserver = nil
+        }
+        // Release after AppKit has finished closing the window.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window, !window.isVisible else { return }
+            window.contentViewController = nil
+            window.delegate = nil
+            self.window = nil
+        }
     }
 }
