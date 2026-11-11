@@ -47,22 +47,25 @@ public enum CGTheme {
 public struct CGCard<Content: View>: View {
     let padding: CGFloat
     let content: Content
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.cgCardFillsHeight) private var fillsHeight
     public init(padding: CGFloat = 18, @ViewBuilder content: () -> Content) {
         self.padding = padding
         self.content = content()
     }
     public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: CGTheme.cornerRadius, style: .continuous)
+        let dark = colorScheme == .dark
         VStack(alignment: .leading, spacing: CGTheme.rowSpacing) { content }
             .padding(padding)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: fillsHeight ? .infinity : nil, alignment: .topLeading)
             .background(
-                RoundedRectangle(cornerRadius: CGTheme.cornerRadius, style: .continuous)
-                    .fill(Color.primary.opacity(0.055))
+                // Dark: a faint lift off the window background. Light: white "paper" with
+                // a soft shadow so cards read as surfaces on the grey window background.
+                shape.fill(dark ? Color.white.opacity(0.055) : Color.white.opacity(0.92))
+                    .shadow(color: .black.opacity(dark ? 0 : 0.05), radius: 6, y: 2)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: CGTheme.cornerRadius, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-            )
+            .overlay(shape.strokeBorder(dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07), lineWidth: 1))
     }
 }
 
@@ -73,10 +76,14 @@ public struct HelpButton: View {
     public init(_ text: String) { self.text = text }
     public var body: some View {
         Button { shown.toggle() } label: {
-            Image(systemName: "questionmark.circle").foregroundStyle(.secondary)
+            Image(systemName: "questionmark.circle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .help(text)
+        .accessibilityLabel("Help")
         .popover(isPresented: $shown, arrowEdge: .bottom) {
             Text(text).font(.callout).padding(14).frame(width: 300, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -96,10 +103,16 @@ public struct SectionHeader: View {
     }
     public var body: some View {
         HStack(spacing: 10) {
-            if let symbol { Image(systemName: symbol).font(.title3).frame(width: 26) }
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.title3.weight(.medium))
+                    .foregroundStyle(.tint)
+                    .frame(width: 26)
+            }
             Text(title).font(.title3.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
             if let help { HelpButton(help) }
-            Spacer()
+            Spacer(minLength: 0)
         }
     }
 }
@@ -124,9 +137,10 @@ public struct SettingRow<Trailing: View>: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 if let symbol {
-                    Image(systemName: symbol).font(.body).frame(width: 24).foregroundStyle(.primary)
+                    Image(systemName: symbol).font(.body).frame(width: 24).foregroundStyle(.secondary)
                 }
                 Text(title).font(.body.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
                 if let help { HelpButton(help) }
                 Spacer(minLength: 12)
                 trailing
@@ -160,6 +174,7 @@ public struct ToggleRow: View {
     public var body: some View {
         SettingRow(title, symbol: symbol, subtitle: subtitle, help: help) {
             Toggle("", isOn: $isOn).toggleStyle(.switch).labelsHidden().disabled(disabled)
+                .accessibilityLabel(title)
         }
     }
 }
@@ -181,16 +196,37 @@ public struct PillButton: View {
     }
     public var body: some View {
         Button(role: role, action: action) {
-            HStack(spacing: 8) {
-                Text(title).font(.body.weight(.medium))
-                if let symbol { Image(systemName: symbol).font(.title3) }
-            }
-            .padding(.horizontal, 16).padding(.vertical, 8)
-            .foregroundStyle(role == .destructive ? Color.red : (isActive ? Color.white : Color.primary))
-            .background(Capsule().fill(isActive ? Color.accentColor : Color.primary.opacity(0.09)))
-            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
+            CGPillLabel(title: title, symbol: symbol, destructive: role == .destructive, isActive: isActive)
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+    }
+}
+
+/// Visual body of `PillButton` (separate so it can track hover and enabled state).
+private struct CGPillLabel: View {
+    let title: String
+    let symbol: String?
+    let destructive: Bool
+    let isActive: Bool
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title).font(.body.weight(.medium))
+                .lineLimit(1)
+                .fixedSize()
+            if let symbol { Image(systemName: symbol).font(.title3) }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .foregroundStyle(destructive ? Color.red : (isActive ? Color.white : Color.primary))
+        .background(Capsule().fill(isActive ? Color.accentColor : Color.primary.opacity(hovering ? 0.13 : 0.09)))
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(isActive ? 0 : 0.08)))
+        .contentShape(Capsule())
+        .opacity(isEnabled ? 1 : 0.45)
+        .onHover { hovering = $0 && isEnabled }
+        .animation(.easeOut(duration: 0.15), value: isActive)
     }
 }
 
@@ -206,12 +242,28 @@ public struct WideButton: View {
     }
     public var body: some View {
         Button(role: role, action: action) {
-            Text(title).font(.body.weight(.medium))
-                .frame(maxWidth: .infinity).padding(.vertical, 10)
-                .foregroundStyle(role == .destructive ? Color.red : Color.primary)
-                .background(Capsule().fill(Color.primary.opacity(0.09)))
+            CGWideLabel(title: title, destructive: role == .destructive)
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Visual body of `WideButton`.
+private struct CGWideLabel: View {
+    let title: String
+    let destructive: Bool
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
+
+    var body: some View {
+        Text(title).font(.body.weight(.medium))
+            .frame(maxWidth: .infinity).padding(.vertical, 10)
+            .foregroundStyle(destructive ? Color.red : Color.primary)
+            .background(Capsule().fill(destructive ? Color.red.opacity(hovering ? 0.16 : 0.1)
+                                       : Color.primary.opacity(hovering ? 0.13 : 0.09)))
+            .contentShape(Capsule())
+            .opacity(isEnabled ? 1 : 0.45)
+            .onHover { hovering = $0 && isEnabled }
     }
 }
 
@@ -223,7 +275,9 @@ public struct PageScaffold<Content: View>: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) { content }
                 .padding(CGTheme.pagePadding)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                // Keep line lengths comfortable on very wide windows.
+                .frame(maxWidth: 1100, alignment: .leading)
+                .frame(maxWidth: .infinity)
         }
     }
 }
@@ -232,23 +286,57 @@ public struct PageScaffold<Content: View>: View {
 public struct HelperRequiredBanner: View {
     let model: AppModel
     public init(model: AppModel) { self.model = model }
+
+    private var headline: String {
+        switch model.helperConnection {
+        case .error: return "Helper not reachable"
+        case .unknown: return "Connecting to the helper…"
+        default: return "Helper not installed"
+        }
+    }
+
+    private var detail: String {
+        switch model.helperConnection {
+        case .error(let message):
+            return message.isEmpty ? "The background helper did not respond. Reinstalling it usually fixes this." : message
+        case .unknown:
+            return "Checking whether the background helper is running."
+        default:
+            return "Charge control needs a small background helper with administrator rights."
+        }
+    }
+
     public var body: some View {
         if !model.isHelperReady {
             CGCard {
-                HStack(spacing: 12) {
-                    Image(systemName: "lock.shield").font(.title2).foregroundStyle(.orange)
+                HStack(spacing: 14) {
+                    Image(systemName: "lock.shield")
+                        .font(.title2)
+                        .foregroundStyle(.orange)
+                        .frame(width: 40, height: 40)
+                        .background(Circle().fill(Color.orange.opacity(0.14)))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Helper not installed").font(.body.weight(.semibold))
-                        Text("Charge control needs a small background helper with administrator rights.")
+                        Text(headline).font(.body.weight(.semibold))
+                        Text(detail)
                             .font(.callout).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer()
-                    Button(model.helperOperationInProgress ? "Installing…" : "Install Helper") {
-                        Task { await model.installHelper() }
+                    Spacer(minLength: 8)
+                    if model.helperConnection == .unknown {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button(model.helperOperationInProgress ? "Installing…" : "Install Helper") {
+                            Task { await model.installHelper() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.helperOperationInProgress)
                     }
-                    .disabled(model.helperOperationInProgress)
                 }
             }
+            .overlay(
+                RoundedRectangle(cornerRadius: CGTheme.cornerRadius, style: .continuous)
+                    .strokeBorder(Color.orange.opacity(0.3), lineWidth: 1)
+            )
         }
     }
 }
@@ -270,11 +358,26 @@ public struct StatTile: View {
     public var body: some View {
         CGCard(padding: 14) {
             HStack(spacing: 8) {
-                Image(systemName: symbol).foregroundStyle(tint)
+                Image(systemName: symbol)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 26, height: 26)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(tint.opacity(0.14)))
                 Text(title).font(.callout).foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            Text(value).font(.title2.weight(.semibold)).monospacedDigit()
-            if let footnote { Text(footnote).font(.caption).foregroundStyle(.secondary) }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(value)
+                    .font(.title2.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                if let footnote {
+                    Text(footnote).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
+        .accessibilityElement(children: .combine)
     }
 }
