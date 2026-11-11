@@ -1,0 +1,56 @@
+import Foundation
+import ChargeGuardShared
+
+/// Compact number formatting shared by the menu bar icon, popover and status menu.
+enum ShellFormat {
+    /// "+25.5 W" / "−5.0 W" / "0 W".
+    static func signedWatts(_ w: Double, decimals: Int = 1) -> String {
+        guard w.isFinite, abs(w) >= 0.05 else { return "0 W" }
+        let sign = w > 0 ? "+" : "−"
+        return sign + String(format: "%.\(decimals)f W", abs(w))
+    }
+
+    /// Short menu-bar form: "+25W" / "−5W".
+    static func compactWatts(_ w: Double) -> String {
+        guard w.isFinite, abs(w) >= 0.5 else { return "0W" }
+        return (w > 0 ? "+" : "−") + String(format: "%.0fW", abs(w))
+    }
+
+    static func watts(_ w: Double) -> String {
+        guard w.isFinite else { return "—" }
+        return w >= 10 ? String(format: "%.0f W", w) : String(format: "%.1f W", w)
+    }
+
+    static func temperature(_ c: Double, decimals: Int = 1) -> String {
+        guard c.isFinite, c > -50 else { return "—" }
+        return String(format: "%.\(decimals)f °C", c)
+    }
+
+    /// "4:12" (hours:minutes) for the menu bar.
+    static func clock(minutes: Int) -> String {
+        String(format: "%d:%02d", minutes / 60, minutes % 60)
+    }
+
+    /// "42 min" / "3 h 05 min".
+    static func duration(minutes: Int) -> String {
+        if minutes < 60 { return "\(minutes) min" }
+        return String(format: "%d h %02d min", minutes / 60, minutes % 60)
+    }
+
+    /// Relevant remaining time: to full while charging, to empty on battery.
+    static func remainingMinutes(_ b: BatterySnapshot) -> Int? {
+        let value = b.isCharging ? b.timeToFullMinutes : (b.externalConnected ? nil : b.timeToEmptyMinutes)
+        guard let value, value > 0, value < 60 * 48 else { return nil }
+        return value
+    }
+
+    static func timeCaption(_ b: BatterySnapshot) -> String {
+        if b.isCharging { return "To full" }
+        if !b.externalConnected { return "Remaining" }
+        return "Time"
+    }
+
+    static func time(_ date: Date) -> String {
+        date.formatted(date: .omitted, time: .shortened)
+    }
+}
