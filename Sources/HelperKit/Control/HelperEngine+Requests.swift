@@ -7,15 +7,31 @@ extension HelperEngine {
     /// History requests are limited to the retained window (14 days).
     static let maxHistoryHours = Int(HistoryStore.retention / 3600)
 
+    /// Read-only requests (open to every local user) never wait for the control queue, so
+    /// a flood of them cannot delay sleep handling, signals or the discharge floor: status
+    /// comes from the published snapshot and history is parsed on `historyQueue`.
     func handle(_ request: HelperRequest) -> HelperResponse {
+        switch request.kind {
+        case .ping, .getStatus:
+            switch publishedRead() {
+            case .success(let status): return HelperResponse(ok: true, status: status)
+            case .failure(let failure): return .failure(failure.message)
+            }
+        case .getHistory:
+            if case .failure(let failure) = publishedRead() { return .failure(failure.message) }
+            return history(hours: request.historyHours)
+        case .setConfig, .command, .resetDefaults:
+            return handleMutating(request)
+        }
+    }
+
+    private func handleMutating(_ request: HelperRequest) -> HelperResponse {
         onQueue {
             guard isRunning else { return .failure("The helper is not running") }
             guard !isStopped else { return .failure("The helper is shutting down") }
             switch request.kind {
-            case .ping, .getStatus:
-                return HelperResponse(ok: true, status: currentStatus)
-            case .getHistory:
-                return history(hours: request.historyHours)
+            case .ping, .getStatus, .getHistory:
+                return .failure("Internal error: \(request.kind.rawValue) is not a mutating request")
             case .setConfig:
                 guard let config = request.config else { return .failure("setConfig needs a config") }
                 return applyConfig(config)
@@ -33,7 +49,8 @@ extension HelperEngine {
     private func history(hours requested: Int?) -> HelperResponse {
         let hours = min(max(requested ?? 24, 1), Self.maxHistoryHours)
         let since = env.clock.now.addingTimeInterval(-Double(hours) * 3600)
-        return HelperResponse(ok: true, history: persistence.history.samples(since: since))
+        let history = persistence.history
+        return HelperResponse(ok: true, history: historyQueue.sync { history.samples(since: since) })
     }
 
     // MARK: Config

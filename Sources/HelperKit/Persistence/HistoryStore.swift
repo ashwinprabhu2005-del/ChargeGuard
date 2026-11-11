@@ -4,13 +4,33 @@ import ChargeGuardShared
 /// Battery history in `history.csv`: a header line followed by one `HistorySample.csvLine`
 /// per sample, oldest first. Samples are appended every couple of minutes and the file is
 /// trimmed to `retention` on startup and once a day.
-final class HistoryStore {
+///
+/// Thread-safe: the control queue appends and trims while IPC readers parse on another
+/// queue. Appends are single O_APPEND writes and trims atomic renames, so readers always see
+/// whole lines; parsed samples are cached until the file changes.
+final class HistoryStore: @unchecked Sendable {
     /// Keep two weeks of samples.
     static let retention: TimeInterval = 14 * 24 * 3600
     /// Hard cap on samples returned over IPC (keeps responses far below the IPC size limit).
     static let maxReturnedSamples = 20_000
 
     let path: String
+
+    /// Identity of the file version a cached parse belongs to.
+    private struct FileVersion: Equatable {
+        var device: dev_t
+        var inode: ino_t
+        var size: off_t
+        var modified: timespec
+
+        static func == (a: FileVersion, b: FileVersion) -> Bool {
+            a.device == b.device && a.inode == b.inode && a.size == b.size &&
+                a.modified.tv_sec == b.modified.tv_sec && a.modified.tv_nsec == b.modified.tv_nsec
+        }
+    }
+
+    private let cacheLock = NSLock()
+    private var cache: (version: FileVersion, samples: [HistorySample])?
 
     init(path: String) {
         self.path = path
@@ -65,8 +85,29 @@ final class HistoryStore {
     // MARK: Parsing
 
     private func readSamples() -> [HistorySample] {
+        let version = currentVersion()
+        cacheLock.lock()
+        if let version, let cache, cache.version == version {
+            defer { cacheLock.unlock() }
+            return cache.samples
+        }
+        cacheLock.unlock()
+
         guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
-        return Self.dataLines(text).compactMap(HistorySample.init(csvLine:))
+        let samples = Self.dataLines(text).compactMap(HistorySample.init(csvLine:))
+        // Only cache when the file did not change while it was read.
+        if let version, currentVersion() == version {
+            cacheLock.lock()
+            cache = (version, samples)
+            cacheLock.unlock()
+        }
+        return samples
+    }
+
+    private func currentVersion() -> FileVersion? {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        return FileVersion(device: info.st_dev, inode: info.st_ino, size: info.st_size, modified: info.st_mtimespec)
     }
 
     /// Non-empty lines except the header.

@@ -226,8 +226,11 @@ final class EngineTests: XCTestCase {
 
         engine.evaluate(.timer)
         XCTAssertEqual(h.lowPower.setCalls, [true], "already in the target state")
+        XCTAssertEqual(h.lowPower.scopes, [.all], "'always on' sets both power sources")
 
-        // A setting that does not stick is retried only after the retry interval.
+        // Turned off elsewhere (System Settings), and our setting does not stick: retried
+        // only after the retry interval.
+        h.lowPower.perSource = LowPowerModeSettings(battery: false, ac: false)
         h.lowPower.enabled = false
         h.lowPower.setTakesEffect = false
         engine.evaluate(.timer)

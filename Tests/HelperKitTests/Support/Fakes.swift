@@ -30,10 +30,18 @@ final class FakeHardware: ChargingHardwareControlling {
     var chargingError: Error?
     var adapterError: Error?
     var ledError: Error?
+    /// The next N adapter writes fail (transient kIOReturnBusy), then writes work again.
+    var adapterFailuresRemaining = 0
+    /// Adapter writes "succeed" but the SMC keeps its value (firmware ignores the write).
+    var adapterWriteIgnored = false
     /// Simulates firmware that ignores charging writes (read-back returns the opposite).
     var chargingReadBackLies = false
     /// Simulates macOS driving the MagSafe LED itself: ACLC reads this colour regardless of writes.
     var ledReadBackOverride: LEDColor?
+    /// Reads of each key (to check how often the SMC is polled).
+    private(set) var chargingReads = 0
+    private(set) var adapterReads = 0
+    private(set) var ledReads = 0
 
     init(capabilities: HardwareCapabilities = FakeHardware.fullCapabilities) {
         self.capabilities = capabilities
@@ -46,6 +54,12 @@ final class FakeHardware: ChargingHardwareControlling {
 
     func clearWrites() { lock.lock(); _writes.removeAll(); lock.unlock() }
 
+    func resetReadCounts() {
+        chargingReads = 0
+        adapterReads = 0
+        ledReads = 0
+    }
+
     private func record(_ write: Write) { lock.lock(); _writes.append(write); lock.unlock() }
 
     func setChargingEnabled(_ enabled: Bool) throws {
@@ -54,10 +68,22 @@ final class FakeHardware: ChargingHardwareControlling {
         charging = enabled
     }
 
+    /// Called before every adapter write attempt (to check ordering against other work).
+    var onAdapterWrite: ((Bool) -> Void)?
+
     func setAdapterEnabled(_ enabled: Bool) throws {
-        if let adapterError { throw adapterError }
+        onAdapterWrite?(enabled)
+        try writeAdapter(enabled)
         record(.adapter(enabled))
-        adapter = enabled
+    }
+
+    private func writeAdapter(_ enabled: Bool) throws {
+        if let adapterError { throw adapterError }
+        if adapterFailuresRemaining > 0 {
+            adapterFailuresRemaining -= 1
+            throw FakeError(message: "kIOReturnBusy")
+        }
+        if !adapterWriteIgnored { adapter = enabled }
     }
 
     func setLED(_ color: LEDColor) throws {
@@ -68,19 +94,42 @@ final class FakeHardware: ChargingHardwareControlling {
 
     func readChargingEnabled() -> Bool? {
         guard capabilities.supportsChargeLimit else { return nil }
+        chargingReads += 1
         return chargingReadBackLies ? !charging : charging
     }
 
-    func readAdapterEnabled() -> Bool? { capabilities.supportsDischarge ? adapter : nil }
-    func readLED() -> LEDColor? { capabilities.hasMagSafeLED ? (ledReadBackOverride ?? led) : nil }
+    func readAdapterEnabled() -> Bool? {
+        guard capabilities.supportsDischarge else { return nil }
+        adapterReads += 1
+        return adapter
+    }
 
+    func readLED() -> LEDColor? {
+        guard capabilities.hasMagSafeLED else { return nil }
+        ledReads += 1
+        return ledReadBackOverride ?? led
+    }
+
+    /// Like the real implementation: one best-effort attempt per key, errors swallowed.
     func restoreDefaults() {
         lock.lock()
         restoreDefaultsCount += 1
         lock.unlock()
-        charging = true
-        adapter = true
-        led = .system
+        onAdapterWrite?(true)
+        try? writeAdapter(true)
+        if chargingError == nil { charging = true }
+        if ledError == nil { led = .system }
+    }
+}
+
+/// Full wake vs. dark wake, set by the test.
+final class FakePowerState: SystemPowerStateReading {
+    var fullWake: Bool? = true
+    private(set) var reads = 0
+
+    func isFullWake() -> Bool? {
+        reads += 1
+        return fullWake
     }
 }
 
@@ -150,12 +199,21 @@ final class ScriptedPolicy: ChargePolicy {
         return sleepDecisionOverride ?? decision
     }
 
+    /// Calendar passed to the latest `dueSchedules` call.
+    private(set) var lastCalendar: Calendar?
+
     func dueSchedules(config: ChargeConfig, state: inout ControllerState, now: Date, calendar: Calendar) -> [ScheduleEntry] {
+        lastCalendar = calendar
         defer { dueEntries = [] }
         return dueEntries
     }
 
-    func lowPowerModeTarget(config: ChargeConfig, reading: BatteryReading) -> Bool? { lowPowerTarget }
+    /// When set, decides the Low Power Mode target per reading (e.g. per power source).
+    var lowPowerTargetForReading: ((BatteryReading) -> Bool?)?
+
+    func lowPowerModeTarget(config: ChargeConfig, reading: BatteryReading) -> Bool? {
+        lowPowerTargetForReading?(reading) ?? lowPowerTarget
+    }
 }
 
 final class FakeAssertion: PowerAssertionControlling {
@@ -178,19 +236,44 @@ final class FakeAssertion: PowerAssertionControlling {
     }
 }
 
+/// pmset stand-in: per-source settings plus the effective state for the current source.
 final class FakeLowPowerMode: LowPowerModeControlling {
+    /// Effective state (`ProcessInfo.isLowPowerModeEnabled`).
     var enabled: Bool? = false
+    /// Per-source settings; nil = both equal to `enabled`.
+    var perSource: LowPowerModeSettings?
+    /// Which profile is active, for the effective state after a change.
+    var onAC = true
     private(set) var setCalls: [Bool] = []
+    private(set) var scopes: [LowPowerModeScope] = []
+    private(set) var settingsReads = 0
     var setError: Error?
-    /// When false, a successful set does not change the reported state (setting ignored).
+    var settingsUnavailable = false
+    /// When false, a successful set does not change anything (setting ignored).
     var setTakesEffect = true
+
+    var currentSettings: LowPowerModeSettings { perSource ?? LowPowerModeSettings(battery: enabled, ac: enabled) }
 
     func isEnabled() -> Bool? { enabled }
 
-    func setEnabled(_ value: Bool) throws {
+    func settings() -> LowPowerModeSettings? {
+        settingsReads += 1
+        return settingsUnavailable ? nil : currentSettings
+    }
+
+    func setEnabled(_ value: Bool, scope: LowPowerModeScope) throws {
         setCalls.append(value)
+        scopes.append(scope)
         if let setError { throw setError }
-        if setTakesEffect { enabled = value }
+        guard setTakesEffect else { return }
+        var settings = currentSettings
+        switch scope {
+        case .all: settings = LowPowerModeSettings(battery: value, ac: value)
+        case .battery: settings.battery = value
+        case .ac: settings.ac = value
+        }
+        perSource = settings
+        enabled = onAC ? settings.ac : settings.battery
     }
 }
 

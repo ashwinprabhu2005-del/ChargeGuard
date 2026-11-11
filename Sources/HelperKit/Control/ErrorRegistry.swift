@@ -4,7 +4,9 @@ import Foundation
 /// subsystem's entry clears as soon as it works again.
 struct ErrorRegistry {
     enum Source: Int, CaseIterable, Comparable {
-        case hardware, powerAssertion, lowPowerMode, persistence, history, healthLog
+        /// `conflict`: another program changed the charging/adapter keys recently.
+        /// `sleep`: sleep/wake notifications are unavailable.
+        case hardware, conflict, sleep, powerAssertion, lowPowerMode, persistence, history, healthLog
 
         static func < (lhs: Source, rhs: Source) -> Bool { lhs.rawValue < rhs.rawValue }
     }

@@ -8,8 +8,9 @@ struct HelperEnvironment {
     var hardware: ChargingHardwareControlling
     var battery: BatteryProviding
     var clock: HelperClock
-    /// Calendar for schedules (local time zone) and the daily health log.
-    var calendar: Calendar
+    /// Calendar for schedules and the daily health log, built on every use so a time-zone
+    /// change (travel, manual change) takes effect without restarting the helper.
+    var makeCalendar: () -> Calendar
     var policy: ChargePolicy
     var assertion: PowerAssertionControlling
     var lowPowerMode: LowPowerModeControlling
@@ -27,6 +28,15 @@ struct HelperEnvironment {
     var observesSystemEvents = true
     /// Refuse to start unless running as root (production without --dry-run).
     var requiresRoot = false
+    /// Full wake vs. dark wake; nil answers mean "unknown" (treated as a full wake).
+    var powerState: SystemPowerStateReading? = nil
+    /// Name of another installed battery tool that writes the same SMC keys (for warnings).
+    var conflictingTool: () -> String? = { nil }
+    /// Retry budget for re-enabling the adapter before sleep and restoring defaults on exit.
+    var actuatorTiming = HardwareActuator.Timing()
+
+    /// Calendar in the current system time zone.
+    var calendar: Calendar { makeCalendar() }
 
     static func live(options: HelperOptions, logger: HelperLogger) -> HelperEnvironment {
         let hardware = ChargingHardware(smc: SMC.shared, dryRun: options.dryRun) { message in
@@ -35,12 +45,10 @@ struct HelperEnvironment {
         let assertion: PowerAssertionControlling = options.dryRun
             ? SimulatedPowerAssertion(logger: logger)
             : IdleSleepAssertion()
-        var calendar = Calendar.current
-        calendar.timeZone = TimeZone.current
         return HelperEnvironment(hardware: hardware,
                                  battery: SystemBatteryProvider(),
                                  clock: SystemClock(),
-                                 calendar: calendar,
+                                 makeCalendar: HelperEnvironment.systemCalendar,
                                  policy: StandardChargePolicy(),
                                  assertion: assertion,
                                  lowPowerMode: PMSetLowPowerMode(),
@@ -49,6 +57,22 @@ struct HelperEnvironment {
                                  logger: logger,
                                  dryRun: options.dryRun,
                                  observesSystemEvents: true,
-                                 requiresRoot: !options.dryRun)
+                                 requiresRoot: !options.dryRun,
+                                 powerState: RootDomainPowerState(),
+                                 conflictingTool: HelperEnvironment.installedConflictingTool)
+    }
+
+    /// The current calendar with the current system time zone (`TimeZone.current` is reset
+    /// by `ControlLoopDriver` when macOS reports a time-zone change).
+    static func systemCalendar() -> Calendar {
+        var calendar = Calendar.current
+        calendar.timeZone = TimeZone.current
+        return calendar
+    }
+
+    /// "AlDente" when AlDente's privileged helper is installed (we only detect and warn).
+    static func installedConflictingTool() -> String? {
+        let plists = [CGConstants.alDenteHelperPlist, CGConstants.alDenteHelperPlistFree]
+        return plists.contains { FileManager.default.fileExists(atPath: $0) } ? "AlDente" : nil
     }
 }

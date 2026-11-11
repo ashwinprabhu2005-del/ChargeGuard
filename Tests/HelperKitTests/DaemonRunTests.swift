@@ -47,6 +47,22 @@ final class DaemonRunTests: XCTestCase {
         XCTAssertTrue(h.logs.contains("chargeguard-helper stopped"))
     }
 
+    func testExitsNonZeroWhenDefaultsCannotBeRestored() throws {
+        h.policy.decision = ControlDecision(chargingEnabled: false, adapterEnabled: false, mode: .discharging,
+                                            message: "Discharging to 80%")
+        var env = h.environment()
+        env.evaluationInterval = 0.2
+        let hardware = h.hardware
+        // Every attempt to turn the adapter back on fails (called on the engine queue).
+        hardware.onAdapterWrite = { [unowned hardware] enabled in
+            if enabled { hardware.adapterError = FakeError(message: "kIOReturnBusy") }
+        }
+        let exitCode = HelperDaemon(options: HelperOptions(runSeconds: 1), environment: { _ in env }).run()
+        XCTAssertEqual(exitCode, DaemonRuntime.exitFailure)
+        XCTAssertTrue(h.logs.contains("SHUTDOWN WITHOUT macOS DEFAULTS"))
+        XCTAssertTrue(h.logs.contains("exit status 1"))
+    }
+
     func testRefusesToRunWithoutRootWhenRequired() throws {
         try XCTSkipIf(geteuid() == 0, "only meaningful as a normal user")
         var env = h.environment()

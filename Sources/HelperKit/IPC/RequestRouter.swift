@@ -22,28 +22,33 @@ struct RequestRouter {
     let handler: HelperRequestHandling
     let authorizer: PeerAuthorizing
     let logger: HelperLogger
+    /// Warnings caused by a peer (malformed, denied, …) are rate-limited per uid, so any
+    /// local user cannot flood the root-owned log.
+    var warnings = LogRateLimiter()
 
     static let notAuthorizedMessage =
         "Not authorized: changing ChargeGuard settings requires an administrator account."
 
     func response(for data: Data, from peer: PeerCredentials) -> HelperResponse {
         let request: HelperRequest
+        let warningKey = "uid \(peer.uid)"
         do {
             request = try IPCCodec.decoder.decode(HelperRequest.self, from: data)
         } catch {
             let reason = (error as? DecodingError)?.compactDescription ?? "unreadable request"
-            logger.warn("IPC: malformed request from \(peer): \(reason)")
+            warnings.warn(logger, key: warningKey, "IPC: malformed request from \(peer): \(reason)")
             return .failure("Malformed request: \(reason)")
         }
         guard request.protocolVersion <= CGConstants.protocolVersion else {
-            logger.warn("IPC: \(peer) speaks protocol \(request.protocolVersion), newer than ours")
+            warnings.warn(logger, key: warningKey,
+                          "IPC: \(peer) speaks protocol \(request.protocolVersion), newer than ours")
             return .failure("Unsupported protocol version \(request.protocolVersion); this helper supports " +
                             "version \(CGConstants.protocolVersion). Please update the helper.")
         }
         let summary = Self.summary(of: request)
         if request.kind.isMutating {
             guard authorizer.mayMutate(peer) else {
-                logger.warn("IPC: denied \(summary) from \(peer)")
+                warnings.warn(logger, key: warningKey, "IPC: denied \(summary) from \(peer)")
                 return .failure(Self.notAuthorizedMessage)
             }
             logger.info("IPC: \(summary) from \(peer)")
