@@ -102,6 +102,17 @@ public struct ControllerState: Codable, Equatable, Sendable {
     public var lastScheduleFire: [String: Date] = [:]
     /// Whether the controller asked Low Power Mode on/off last time (nil = never touched).
     public var appliedLowPowerMode: Bool? = nil
+    /// Mode decided by the previous evaluation (nil = never evaluated). Lets the controller
+    /// emit events only on transitions and scope the charging debounce to limit holds.
+    public var lastMode: ControlMode? = nil
+    /// Charge limit in effect at the previous evaluation (detects limit changes made through
+    /// `setConfig`, which bypass the `setLimit` command).
+    public var lastLimit: Int? = nil
+    /// Set when the user stops a discharge, so automatic discharge does not restart right
+    /// away. Cleared once the battery is below limit + 2, the adapter is plugged in or
+    /// unplugged, the limit changes, automatic discharge is turned off, or charge control is
+    /// turned off.
+    public var automaticDischargeSuppressed: Bool = false
 
     public init() {}
 
@@ -109,6 +120,7 @@ public struct ControllerState: Codable, Equatable, Sendable {
         case topUpActive, dischargeActive, dischargeIsAutomatic, calibration, lastCalibrationDate
         case sailingHold, heatHold, pauseChargingUntil, appliedChargingEnabled, appliedAdapterEnabled
         case appliedLED, lastChargingToggleAt, wasPluggedIn, lastScheduleFire, appliedLowPowerMode
+        case lastMode, lastLimit, automaticDischargeSuppressed
     }
 
     public init(from decoder: Decoder) throws {
@@ -128,5 +140,8 @@ public struct ControllerState: Codable, Equatable, Sendable {
         wasPluggedIn = try c.decodeIfPresent(Bool.self, forKey: .wasPluggedIn) ?? false
         lastScheduleFire = (try? c.decodeIfPresent([String: Date].self, forKey: .lastScheduleFire)) ?? [:]
         appliedLowPowerMode = try c.decodeIfPresent(Bool.self, forKey: .appliedLowPowerMode)
+        lastMode = (try? c.decodeIfPresent(ControlMode.self, forKey: .lastMode)) ?? nil
+        lastLimit = try c.decodeIfPresent(Int.self, forKey: .lastLimit)
+        automaticDischargeSuppressed = try c.decodeIfPresent(Bool.self, forKey: .automaticDischargeSuppressed) ?? false
     }
 }
