@@ -11,20 +11,36 @@ import ChargeGuardShared
 public struct CGPageHeader: View {
     let title: String
     let subtitle: String?
-    public init(_ title: String, subtitle: String? = nil) {
+    let symbol: String?
+    /// `symbol` adds the same accent icon tile the other pages use in their headers.
+    public init(_ title: String, subtitle: String? = nil, symbol: String? = nil) {
         self.title = title
         self.subtitle = subtitle
+        self.symbol = symbol
     }
     public var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.system(size: 26, weight: .bold))
-                .accessibilityAddTraits(.isHeader)
-            if let subtitle {
-                Text(subtitle)
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+        HStack(alignment: .center, spacing: 14) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 44, height: 44)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.accentColor.opacity(0.14))
+                    )
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: symbol == nil ? 4 : 3) {
+                Text(title)
+                    .font(.system(size: 26, weight: .bold))
+                    .accessibilityAddTraits(.isHeader)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(symbol == nil ? .body : .callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

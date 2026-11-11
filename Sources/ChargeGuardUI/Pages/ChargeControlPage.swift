@@ -10,7 +10,8 @@ public struct ChargeControlPage: View {
     public var body: some View {
         PageScaffold {
             CGPageHeader("Charge Control",
-                         subtitle: "Choose how far your Mac charges and how the battery is held there.")
+                         subtitle: "Choose how far your Mac charges and how the battery is held there.",
+                         symbol: SidebarPage.chargeControl.symbol)
             HelperRequiredBanner(model: model)
             if model.isHelperReady && !model.config.controlEnabled {
                 ChargeControlOffNotice(model: model)

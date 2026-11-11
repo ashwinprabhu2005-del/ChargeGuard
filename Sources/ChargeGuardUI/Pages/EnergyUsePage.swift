@@ -13,7 +13,8 @@ public struct EnergyUsePage: View {
     public var body: some View {
         PageScaffold {
             CGPageHeader("Energy Use",
-                         subtitle: "Stretch your battery with Low Power Mode and spot apps that drain it.")
+                         subtitle: "Stretch your battery with Low Power Mode and spot apps that drain it.",
+                         symbol: SidebarPage.energyUse.symbol)
             HelperRequiredBanner(model: model)
 
             CGSection("Low Power Mode", symbol: "leaf",

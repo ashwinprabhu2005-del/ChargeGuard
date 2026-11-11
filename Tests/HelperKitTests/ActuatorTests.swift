@@ -117,6 +117,23 @@ final class ActuatorTests: XCTestCase {
         XCTAssertTrue(logs.contains("read-back mismatch: charging should be off but reads on"))
     }
 
+    func testLEDHandBackToSystemIsNotReportedAsMismatch() {
+        _ = actuator.apply(decision(led: .green), to: &state, force: false)
+        // Once handed back, macOS drives ACLC (it reads e.g. orange on battery).
+        hardware.ledReadBackOverride = .orange
+        let outcome = actuator.apply(decision(led: .system), to: &state, force: false)
+        XCTAssertEqual(hardware.writes.last, .led(.system))
+        XCTAssertEqual(outcome.mismatches, [])
+        XCTAssertFalse(logs.contains("read-back mismatch: LED"))
+    }
+
+    func testCustomLEDReadBackMismatchIsStillReported() {
+        hardware.ledReadBackOverride = .orange
+        let outcome = actuator.apply(decision(led: .green), to: &state, force: false)
+        XCTAssertEqual(outcome.mismatches, ["LED"])
+        XCTAssertTrue(logs.contains("read-back mismatch: LED should be green but reads orange"))
+    }
+
     func testUnsupportedKeysAreNeverWritten() {
         hardware.capabilities = HardwareCapabilities(chargingScheme: .none, adapterScheme: .none, hasMagSafeLED: false)
         let outcome = actuator.apply(decision(charging: false, adapter: false, led: .green), to: &state, force: true)

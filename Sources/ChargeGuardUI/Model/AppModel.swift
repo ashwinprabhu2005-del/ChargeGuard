@@ -166,7 +166,9 @@ public final class AppModel {
     public var mode: ControlMode {
         if let s = helperStatus { return s.mode }
         if !battery.externalConnected { return .onBattery }
-        return battery.isCharging ? .charging : (battery.fullyCharged ? .full : .onBattery)
+        // Plugged in but not charging without our helper: macOS (or another tool) is holding
+        // the charge, so ChargeGuard is not in control — not "On battery".
+        return battery.isCharging ? .charging : (battery.fullyCharged ? .full : .disabled)
     }
 
     public var statusMessage: String {

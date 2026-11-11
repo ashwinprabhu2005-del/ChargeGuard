@@ -38,7 +38,13 @@ public enum ControlEvent: Equatable, Sendable, CustomStringConvertible {
         case .calibrationCancelled(let why): return "Calibration cancelled: \(why)"
         case .heatProtectionStarted(let t): return String(format: "Heat protection: charging paused at %.1f°C", t)
         case .heatProtectionEnded(let t): return String(format: "Heat protection ended at %.1f°C", t)
-        case .pauseStarted(let until): return "Charging paused until \(until)"
+        case .pauseStarted(let until):
+            // Local wall-clock time, like the helper log timestamps (the default Date
+            // description is UTC, which reads as the wrong time in the log).
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy-MM-dd HH:mm"
+            return "Charging paused until \(formatter.string(from: until))"
         case .pauseEnded: return "Charging pause ended"
         case .scheduleFired(let name): return "Schedule fired: \(name)"
         }

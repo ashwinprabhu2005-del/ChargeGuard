@@ -12,7 +12,8 @@ public struct SleepBehaviorPage: View {
     public var body: some View {
         PageScaffold {
             CGPageHeader("Sleep Behavior",
-                         subtitle: "Decide how charging behaves while your Mac is asleep.")
+                         subtitle: "Decide how charging behaves while your Mac is asleep.",
+                         symbol: SidebarPage.sleepBehavior.symbol)
             HelperRequiredBanner(model: model)
 
             CGSection("When the Mac Sleeps", symbol: "moon.zzz") {

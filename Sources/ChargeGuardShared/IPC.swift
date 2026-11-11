@@ -136,13 +136,37 @@ public struct HelperStatus: Codable, Equatable, Sendable {
     public static func preview(mode: ControlMode = .limitReached, limit: Int = 80) -> HelperStatus {
         var cfg = ChargeConfig()
         cfg.chargeLimit = limit
-        return HelperStatus(dryRun: false,
-                            capabilities: HardwareCapabilities(chargingScheme: .chte, adapterScheme: .chie,
-                                                               hasMagSafeLED: true, isAppleSilicon: true,
-                                                               canWrite: true, modelIdentifier: "Mac17,2"),
-                            config: cfg, mode: mode, statusMessage: "Charge limit reached (\(limit)%)",
-                            chargingEnabled: mode == .charging, adapterEnabled: mode != .discharging,
-                            led: .system, reading: BatterySnapshot.preview(percent: limit).reading)
+        var status = HelperStatus(dryRun: false,
+                                  capabilities: HardwareCapabilities(chargingScheme: .chte, adapterScheme: .chie,
+                                                                     hasMagSafeLED: true, isAppleSilicon: true,
+                                                                     canWrite: true, modelIdentifier: "Mac17,2"),
+                                  config: cfg, mode: mode, statusMessage: previewMessage(mode: mode, config: cfg),
+                                  chargingEnabled: mode == .charging || mode == .topUp,
+                                  adapterEnabled: mode != .discharging,
+                                  led: .system, reading: BatterySnapshot.preview(percent: limit).reading)
+        // Keep the operation flags consistent with the mode so previews show active states.
+        status.state.dischargeActive = mode == .discharging
+        status.state.topUpActive = mode == .topUp
+        status.state.heatHold = mode == .heatProtection
+        status.state.lastMode = mode
+        return status
+    }
+
+    private static func previewMessage(mode: ControlMode, config: ChargeConfig) -> String {
+        switch mode {
+        case .limitReached: return "Charge limit reached (\(config.chargeLimit)%)"
+        case .charging: return "Charging to \(config.chargeLimit)%"
+        case .discharging: return "Discharging to \(config.chargeLimit)%"
+        case .topUp: return "Topping up to 100%"
+        case .sailing: return "Sailing — charging resumes at \(config.sailingLowerBound)%"
+        case .heatProtection: return "Battery hot — charging paused"
+        case .paused: return "Charging paused"
+        case .calibrating: return "Calibration 1/5 — charging to 100%"
+        case .full: return "Fully charged"
+        case .onBattery: return "On battery"
+        case .disabled: return "Charge control is off"
+        case .unsupported: return "Charge control is not supported on this Mac"
+        }
     }
 }
 

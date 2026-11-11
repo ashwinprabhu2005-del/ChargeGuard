@@ -238,8 +238,7 @@ enum ControlCommands {
             return .success
         }
         Output.line(message)
-        var now = "Now: \(status.mode.title)"
-        if !status.statusMessage.isEmpty && status.statusMessage != status.mode.title { now += " — \(status.statusMessage)" }
+        var now = "Now: \(StatusRenderer.modeLine(status))"
         if status.dryRun { now += "  [dry run]" }
         Output.line(Output.dim(now))
         return .success

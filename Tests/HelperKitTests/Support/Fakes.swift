@@ -32,6 +32,8 @@ final class FakeHardware: ChargingHardwareControlling {
     var ledError: Error?
     /// Simulates firmware that ignores charging writes (read-back returns the opposite).
     var chargingReadBackLies = false
+    /// Simulates macOS driving the MagSafe LED itself: ACLC reads this colour regardless of writes.
+    var ledReadBackOverride: LEDColor?
 
     init(capabilities: HardwareCapabilities = FakeHardware.fullCapabilities) {
         self.capabilities = capabilities
@@ -70,7 +72,7 @@ final class FakeHardware: ChargingHardwareControlling {
     }
 
     func readAdapterEnabled() -> Bool? { capabilities.supportsDischarge ? adapter : nil }
-    func readLED() -> LEDColor? { capabilities.hasMagSafeLED ? led : nil }
+    func readLED() -> LEDColor? { capabilities.hasMagSafeLED ? (ledReadBackOverride ?? led) : nil }
 
     func restoreDefaults() {
         lock.lock()

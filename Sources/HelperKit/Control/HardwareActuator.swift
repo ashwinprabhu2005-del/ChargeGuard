@@ -130,7 +130,9 @@ final class HardwareActuator {
             state.appliedLED = desired
             ledRetryPending = false
             outcome.writes.append("LED \(desired.rawValue)")
-            if let actual = hardware.readLED(), actual != desired {
+            // After handing the LED back (`.system`), macOS drives ACLC itself (it reads e.g.
+            // 0x04/orange on battery), so a read-back can only be checked for custom colours.
+            if desired != .system, let actual = hardware.readLED(), actual != desired {
                 outcome.mismatches.append("LED")
                 logger.warn("read-back mismatch: LED should be \(desired.rawValue) but reads \(actual.rawValue)")
             }

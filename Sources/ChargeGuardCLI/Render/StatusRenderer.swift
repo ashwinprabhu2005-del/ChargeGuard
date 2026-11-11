@@ -6,8 +6,20 @@ enum StatusRenderer {
     static func headline(_ status: HelperStatus) -> String {
         var line = Output.bold("ChargeGuard — \(status.mode.title)")
         if status.dryRun { line += "  [dry run]" }
-        if !status.statusMessage.isEmpty { line += "\n" + status.statusMessage }
+        if !status.statusMessage.isEmpty && status.statusMessage != status.mode.title {
+            line += "\n" + status.statusMessage
+        }
         return line
+    }
+
+    /// "Mode — message", without repeating the mode title when the message already starts with it
+    /// (e.g. "On battery — Top Up continues when plugged in").
+    static func modeLine(_ status: HelperStatus) -> String {
+        let title = status.mode.title
+        let message = status.statusMessage
+        if message.isEmpty || message == title { return title }
+        if message.lowercased().hasPrefix(title.lowercased()) { return message }
+        return "\(title) — \(message)"
     }
 
     static func limitText(_ config: ChargeConfig) -> String {
