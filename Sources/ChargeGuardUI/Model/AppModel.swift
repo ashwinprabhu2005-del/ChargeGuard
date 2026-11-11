@@ -45,8 +45,8 @@ public enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable 
         case .energyUse: return "leaf"
         case .schedule: return "calendar.badge.clock"
         case .shortcuts: return "square.2.layers.3d"
-        case .popover: return "rectangle.topthird.inset.filled"
-        case .menubar: return "menubar.rectangle"
+        case .popover: return "bubble.middle.top"
+        case .menubar: return "menubar.arrow.up.rectangle"
         case .other: return "shippingbox"
         case .settings: return "gearshape"
         case .help: return "questionmark.circle"
@@ -104,6 +104,18 @@ public final class AppModel {
     /// Another battery tool (AlDente) helper detected on this Mac.
     public var conflictingToolDetected: Bool = false
 
+    // Additions after 1.0 (internal; the public surface above is unchanged).
+    /// `lastError` is an expected refusal ("already at the limit") rather than a failure.
+    var lastErrorIsRefusal: Bool = false
+    /// AlDente (its app or its root helper) is running right now — not just installed.
+    var conflictingToolRunning: Bool = false
+    /// Modification date of the detected AlDente helper plist (keys the dismissal).
+    var conflictPlistDate: Date?
+    /// What macOS allows for ChargeGuard's notifications.
+    var notificationAuthorization: NotificationAuthorization = .unknown
+    /// Daily battery-health log written by the helper (health.csv), oldest first.
+    var healthHistory: [HealthLogEntry] = []
+
     // MARK: UI state
     public var selectedPage: SidebarPage = .dashboard
     public var showOnboarding: Bool = false
@@ -152,6 +164,11 @@ public final class AppModel {
             ScheduleEntry(weekdays: [2, 3, 4, 5, 6], hour: 7, minute: 30, action: .topUp, value: 0, name: "Before work"),
             ScheduleEntry(weekdays: [1, 7], hour: 22, minute: 0, action: .setLimit, value: 60, name: "Weekend storage"),
         ]
+        m.healthHistory = (0..<10).map { i in
+            HealthLogEntry(date: now.addingTimeInterval(Double(i - 9) * 30 * 86_400), cycleCount: 120 + i * 9,
+                           maxCapacitymAh: 6_300 - i * 12, designCapacitymAh: 6_249,
+                           healthPercent: 100.8 - Double(i) * 0.35)
+        }
         m.prefs.onboardingCompleted = true
         return m
     }
@@ -205,9 +222,10 @@ public final class AppModel {
         mutate(&c)
         c = c.validated()
         guard c != config else { return }
+        let old = config
         config = c
         guard !isPreview else { return }
-        pushConfigDebounced()
+        configEdited(from: old)
     }
 
     public func setChargeLimit(_ value: Int) {
@@ -261,6 +279,12 @@ public final class AppModel {
 
     public func openMainWindow(_ page: SidebarPage? = nil) {
         if let page { selectedPage = page }
-        openWindowHandler?(page)
+        if let openWindowHandler {
+            openWindowHandler(page)
+        } else if !isPreview {
+            // Not set up yet (e.g. a Shortcuts action launched the app): the app delegate
+            // opens the window once launch has finished.
+            runtime.pendingWindowRequest = true
+        }
     }
 }

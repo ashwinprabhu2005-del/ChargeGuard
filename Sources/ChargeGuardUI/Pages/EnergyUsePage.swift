@@ -26,7 +26,7 @@ public struct EnergyUsePage: View {
             CGSection("Dashboard Updates", symbol: "arrow.triangle.2.circlepath") {
                 CGCard {
                     ToggleRow("Background Dashboard Updates", symbol: "menubar.arrow.up.rectangle",
-                              subtitle: "Keep reading battery data for the menu bar while no ChargeGuard window is open. Turn off to save a little energy; data then refreshes when you open the popover or this window.",
+                              subtitle: "Keep the menu bar current while no ChargeGuard window is open. Turn off to save energy; the menu bar then updates about once a minute, and live while the popover or this window is open.",
                               isOn: $model.prefs.backgroundUpdates)
                     CGRowDivider(inset: 34)
                     SettingRow("Refresh every", symbol: "timer") {
@@ -39,6 +39,9 @@ public struct EnergyUsePage: View {
                         .labelsHidden()
                         .fixedSize()
                     }
+                    .disabled(!model.prefs.backgroundUpdates)
+                    .opacity(model.prefs.backgroundUpdates ? 1 : 0.5)
+                    .help(model.prefs.backgroundUpdates ? "" : "Turn on Background Dashboard Updates to choose an interval.")
                 }
             }
 

@@ -40,6 +40,13 @@ extension AppModel {
         if visible && !wasVisible { requestRefreshSoon() }
     }
 
+    /// Returns (and clears) a window request made before launch finished.
+    func consumePendingWindowRequest() -> Bool {
+        let rt = runtime
+        defer { rt.pendingWindowRequest = false }
+        return rt.pendingWindowRequest
+    }
+
     func reschedulePolling() {
         let rt = runtime
         guard rt.started else { return }

@@ -1,7 +1,7 @@
 import SwiftUI
 import ChargeGuardShared
 
-/// Three round swatches (System / Light / Dark); the selected one is ringed and labelled.
+/// Three round swatches (System / Light / Dark), each labelled; the selected one is ringed.
 struct OtherAppearancePicker: View {
     @Binding var selection: AppearanceMode
 
@@ -17,11 +17,9 @@ struct OtherAppearancePicker: View {
                             .overlay(
                                 Circle().strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 2.5)
                             )
-                        // Only the selected swatch is labelled; the space is kept so nothing jumps.
                         Text(mode.title)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
-                            .opacity(selected ? 1 : 0)
+                            .font(.caption.weight(selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
                     }
                     .contentShape(Rectangle())
                 }
@@ -57,6 +55,7 @@ private struct OtherAppearanceSwatch: View {
                     .clipShape(Circle())
             }
         }
-        .overlay(Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 1))
+        // Slightly stronger edge so the dark swatch stays visible on a dark card.
+        .overlay(Circle().strokeBorder(Color.primary.opacity(0.3), lineWidth: 1))
     }
 }

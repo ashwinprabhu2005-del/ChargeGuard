@@ -63,7 +63,8 @@ public enum StatusIconRenderer {
     static func content(for model: AppModel) -> Content {
         let prefs = model.prefs
         let b = model.battery
-        let percent = prefs.menuBarUseHardwarePercent ? Int(b.hardwarePercent.rounded()) : model.displayPercent
+        // One display setting for the whole app (Other › Show Hardware Percentage).
+        let percent = model.displayPercent
         let clamped = min(max(percent, 0), 100)
         let mode = model.mode
 
@@ -71,7 +72,7 @@ public enum StatusIconRenderer {
         if b.hasBattery {
             if prefs.menuBarShowPower { extras.append(ShellFormat.compactWatts(b.batteryPowerW)) }
             if prefs.menuBarShowTemperature, b.temperatureC > 0 { extras.append(String(format: "%.0f°", b.temperatureC)) }
-            if prefs.menuBarShowTimeRemaining, let m = ShellFormat.remainingMinutes(b) { extras.append(ShellFormat.clock(minutes: m)) }
+            if prefs.menuBarShowTimeRemaining, let m = ShellFormat.remainingMinutes(model) { extras.append(ShellFormat.clock(minutes: m)) }
         }
 
         let glyph = prefs.menuBarShowStatusGlyph ? glyph(for: mode, battery: b) : nil

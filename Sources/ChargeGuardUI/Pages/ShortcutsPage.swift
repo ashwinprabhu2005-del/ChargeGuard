@@ -21,7 +21,7 @@ public struct ShortcutsPage: View {
 
             SectionHeader("URL Scheme", symbol: "link",
                           help: "Opening one of these links makes ChargeGuard perform the action. Paste them into a Shortcuts “Open URLs” action, a launcher, a bookmark or use the open command in Terminal.")
-            ShortcutsURLCard()
+            ShortcutsURLCard(model: model)
 
             SectionHeader("Command Line", symbol: "terminal",
                           help: "The chargeguard tool talks to the same background helper as the app.")
@@ -80,28 +80,55 @@ private struct ShortcutsAppCard: View {
 // MARK: - URL scheme
 
 private struct ShortcutsURLCard: View {
+    let model: AppModel
+    @State private var pendingRun: ShortcutsCatalog.Snippet?
+
     var body: some View {
         CGCard {
-            Text("Every link runs immediately — no confirmation — so they work well in automations.")
+            Text("Opened from outside the app, every link runs immediately — no confirmation — so they work well in automations. “Try” runs one here; long or disruptive actions ask first.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 0) {
                 ForEach(Array(ShortcutsCatalog.urls.enumerated()), id: \.element.id) { index, snippet in
                     if index > 0 { PBDivider() }
                     ShortcutsSnippetRow(snippet: snippet, codeWidth: 250) {
                         Button {
-                            if let url = URL(string: snippet.text) { NSWorkspace.shared.open(url) }
+                            if ShortcutsCatalog.needsConfirmation(snippet.text) {
+                                pendingRun = snippet
+                            } else {
+                                run(snippet)
+                            }
                         } label: {
-                            Label("Run", systemImage: "play.fill")
+                            Label("Try", systemImage: "play.fill")
                         }
                         .buttonStyle(PBSmallButtonStyle(tint: .accentColor))
-                        .help("Open \(snippet.text)")
+                        .help("Run \(snippet.text) now")
                     }
                     .padding(.vertical, 7)
                 }
             }
+            .alert(pendingRun.map { "Run \($0.text)?" } ?? "", isPresented: Binding(
+                get: { pendingRun != nil }, set: { if !$0 { pendingRun = nil } })) {
+                Button("Run Now") {
+                    if let snippet = pendingRun { run(snippet) }
+                    pendingRun = nil
+                }
+                Button("Cancel", role: .cancel) { pendingRun = nil }
+            } message: {
+                Text(verbatim: pendingRun.flatMap { ShortcutsCatalog.confirmationMessage($0.text) } ?? "")
+            }
             PBNote(text: "Pages for open/: \(ShortcutsCatalog.openablePages).", symbol: "rectangle.on.rectangle")
         }
+    }
+}
+
+extension ShortcutsURLCard {
+    /// Runs the link inside this app (no round trip through Launch Services, which could
+    /// start another copy of ChargeGuard).
+    fileprivate func run(_ snippet: ShortcutsCatalog.Snippet) {
+        guard let url = URL(string: snippet.text) else { return }
+        URLCommandHandler.handle(url, model: model)
     }
 }
 

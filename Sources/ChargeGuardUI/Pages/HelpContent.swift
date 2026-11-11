@@ -100,7 +100,7 @@ enum HelpContent {
                 keywords: "aldente conflict fight two"),
             FAQ(id: "uninstall",
                 question: "How do I uninstall ChargeGuard?",
-                answer: "Open Settings (gear button) and click Remove Helper. This restores macOS default charging and removes the helper, its launch daemon and the command-line tool. Then quit ChargeGuard and move it to the Trash. Configuration and history files are listed below and can be deleted by hand if you want.",
+                answer: "Open Settings (gear button) and click Remove Helper. This restores macOS default charging and removes the helper, its launch daemon and the command-line tool. Then quit ChargeGuard and move it to the Trash. To also delete settings, history and logs, choose Remove Helper & Data instead — they are only deleted after charging reads back as restored, so the log survives if something went wrong.",
                 keywords: "remove delete uninstall trash restore default"),
             FAQ(id: "free",
                 question: "Is ChargeGuard really free?",

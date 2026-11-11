@@ -109,7 +109,7 @@ extension AppModel {
         rt.configPushTask?.cancel()
         rt.configPushTask = nil
         rt.configGeneration &+= 1
-        clearUnsyncedConfig()
+        clearPendingEdits()
         config = ChargeConfig()
 
         Task { [weak self] in

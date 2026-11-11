@@ -1,6 +1,7 @@
 import AppIntents
 import Foundation
 import ChargeGuardShared
+import ChargeGuardUI
 import BatteryKit
 
 // Shortcuts actions. They talk to the root helper directly over its socket (the same
@@ -133,6 +134,39 @@ struct PauseChargingIntent: AppIntent {
     }
 }
 
+struct ResumeChargingIntent: AppIntent {
+    static let title: LocalizedStringResource = "Resume Charging"
+    static let description = IntentDescription("Ends a charging pause right away.")
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        try await IntentHelper.run(.resumeCharging)
+        return .result(dialog: "Charging resumed.")
+    }
+}
+
+struct StartCalibrationIntent: AppIntent {
+    static let title: LocalizedStringResource = "Start Battery Calibration"
+    static let description = IntentDescription("Starts the 6–10 hour calibration routine: charge to 100%, discharge to 10%, charge to 100%, hold, then return to the limit. The adapter must stay connected.")
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        try await IntentHelper.run(.startCalibration)
+        return .result(dialog: "Calibration started. Keep the power adapter connected.")
+    }
+}
+
+/// Opens the ChargeGuard window. Handy with a keyboard shortcut assigned in the Shortcuts app.
+struct OpenChargeGuardIntent: AppIntent {
+    static let title: LocalizedStringResource = "Open ChargeGuard"
+    static let description = IntentDescription("Opens the ChargeGuard window at the dashboard.")
+    static let openAppWhenRun = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        AppModel.shared.openMainWindow(.dashboard)
+        return .result()
+    }
+}
+
 // MARK: - Status
 
 struct GetBatteryStatusIntent: AppIntent {
@@ -186,6 +220,12 @@ struct ChargeGuardShortcuts: AppShortcutsProvider {
         AppShortcut(intent: PauseChargingIntent(),
                     phrases: ["Pause charging with \(.applicationName)"],
                     shortTitle: "Pause Charging", systemImageName: "pause.circle")
+        AppShortcut(intent: ResumeChargingIntent(),
+                    phrases: ["Resume charging with \(.applicationName)"],
+                    shortTitle: "Resume Charging", systemImageName: "play.circle")
+        AppShortcut(intent: OpenChargeGuardIntent(),
+                    phrases: ["Open \(.applicationName)", "Show \(.applicationName)"],
+                    shortTitle: "Open ChargeGuard", systemImageName: "square.grid.2x2")
         AppShortcut(intent: EnableChargeControlIntent(),
                     phrases: ["Turn on \(.applicationName)", "Enable \(.applicationName) charge control"],
                     shortTitle: "Enable Charge Control", systemImageName: "power")

@@ -72,8 +72,11 @@ public struct CGCard<Content: View>: View {
 /// Small "?" button that shows an explanation in a popover.
 public struct HelpButton: View {
     let text: String
+    /// What the help is about ("Charge Limit"); read by VoiceOver as "About Charge Limit".
+    let context: String?
     @State private var shown = false
-    public init(_ text: String) { self.text = text }
+    public init(_ text: String) { self.text = text; self.context = nil }
+    public init(_ text: String, context: String) { self.text = text; self.context = context }
     public var body: some View {
         Button { shown.toggle() } label: {
             Image(systemName: "questionmark.circle")
@@ -83,7 +86,7 @@ public struct HelpButton: View {
         }
         .buttonStyle(.plain)
         .help(text)
-        .accessibilityLabel("Help")
+        .accessibilityLabel(context.map { "About \($0)" } ?? "Help")
         .popover(isPresented: $shown, arrowEdge: .bottom) {
             Text(text).font(.callout).padding(14).frame(width: 300, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -111,7 +114,7 @@ public struct SectionHeader: View {
             }
             Text(title).font(.title3.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
-            if let help { HelpButton(help) }
+            if let help { HelpButton(help, context: title) }
             Spacer(minLength: 0)
         }
     }
@@ -141,7 +144,7 @@ public struct SettingRow<Trailing: View>: View {
                 }
                 Text(title).font(.body.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
-                if let help { HelpButton(help) }
+                if let help { HelpButton(help, context: title) }
                 Spacer(minLength: 12)
                 trailing
             }

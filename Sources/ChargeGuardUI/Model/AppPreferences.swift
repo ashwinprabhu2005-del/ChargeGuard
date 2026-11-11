@@ -99,6 +99,11 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     // MARK: Onboarding
     public var onboardingCompleted: Bool = false
 
+    // MARK: Notices
+    /// Modification date (seconds since 1970) of the other charge manager's helper plist
+    /// for which the "installed but not running" note was dismissed.
+    public var dismissedConflictNoteForPlistDate: Double? = nil
+
     public init() {}
 
     enum CodingKeys: String, CodingKey {
@@ -111,6 +116,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         case notifyLimitReached, notifyHeatProtection, notifyCalibration, notifyTopUpFinished
         case notifyDischargeFinished, notifyHelperProblems
         case energyThreshold, backgroundUpdates, refreshIntervalSeconds, onboardingCompleted
+        case dismissedConflictNoteForPlistDate
     }
 
     public init(from decoder: Decoder) throws {
@@ -150,5 +156,6 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         backgroundUpdates = v(.backgroundUpdates, d.backgroundUpdates)
         refreshIntervalSeconds = v(.refreshIntervalSeconds, d.refreshIntervalSeconds)
         onboardingCompleted = v(.onboardingCompleted, d.onboardingCompleted)
+        dismissedConflictNoteForPlistDate = v(.dismissedConflictNoteForPlistDate, d.dismissedConflictNoteForPlistDate)
     }
 }

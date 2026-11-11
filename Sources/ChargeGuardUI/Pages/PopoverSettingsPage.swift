@@ -55,7 +55,12 @@ public struct PopoverSettingsPage: View {
                           isOn: $model.prefs.popoverShowBatteryDetails)
                 PBDivider()
                 ToggleRow("Temperature", symbol: "thermometer.medium",
+                          subtitle: model.prefs.popoverShowBatteryDetails ? "Shown in the battery details row."
+                                                                         : "Part of Battery Details — turn that on first.",
                           isOn: $model.prefs.popoverShowTemperature)
+                    .disabled(!model.prefs.popoverShowBatteryDetails)
+                    .opacity(model.prefs.popoverShowBatteryDetails ? 1 : 0.5)
+                    .padding(.leading, 18)
             }
 
             SectionHeader("Extras", symbol: "sparkles")
@@ -65,7 +70,7 @@ public struct PopoverSettingsPage: View {
                           isOn: $model.prefs.popoverShowHealth)
                 PBDivider()
                 ToggleRow("Power Adapter", symbol: "powerplug",
-                          subtitle: "Adapter name and wattage.",
+                          subtitle: "A row with the adapter's name, rating and current draw. When off, the battery details show a compact wattage instead.",
                           isOn: $model.prefs.popoverShowAdapter)
                 PBDivider()
                 ToggleRow("Sailing & Heat Toggles", symbol: "sailboat",

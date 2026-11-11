@@ -35,12 +35,18 @@ final class NotificationManager: NSObject {
         center.delegate = self
     }
 
-    /// Asks for permission the first time any notification preference is on.
-    func requestAuthorizationIfNeeded() {
+    /// Asks for permission the first time any notification preference is on. `completion`
+    /// runs on the main actor once the answer is known.
+    func requestAuthorizationIfNeeded(completion: (@MainActor @Sendable () -> Void)? = nil) {
         guard let center else { return }
         center.getNotificationSettings { settings in
-            guard settings.authorizationStatus == .notDetermined else { return }
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+            guard settings.authorizationStatus == .notDetermined else {
+                if let completion { Task { @MainActor in completion() } }
+                return
+            }
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in
+                if let completion { Task { @MainActor in completion() } }
+            }
         }
     }
 

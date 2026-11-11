@@ -362,6 +362,8 @@ private struct CGChoiceChip: View {
             Text(title)
                 .font(.callout.weight(selected ? .semibold : .regular))
                 .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
                 .foregroundStyle(selected ? Color.white : Color.primary)

@@ -4,23 +4,39 @@ import ChargeGuardShared
 /// Warning shown when another charge manager's helper (AlDente) is installed. ChargeGuard
 /// only detects it — it never changes or removes another app.
 struct SettingsConflictCard: View {
+    @Bindable var model: AppModel
+
     private let steps = [
         "Quit AlDente from its menu bar icon.",
         "In AlDente’s settings, turn off or uninstall its helper — or remove the app if you no longer use it.",
-        "Come back here and click Reinstall Helper so ChargeGuard re-applies its settings.",
+        "Click Re-apply Now so ChargeGuard writes its charging settings again.",
     ]
+
+    private var title: String {
+        model.conflictingToolRunning ? "Another battery tool is running" : "Another battery tool is installed"
+    }
+
+    private var detail: String {
+        model.conflictingToolRunning
+            ? "AlDente is running on this Mac. Two charge managers change the same hardware settings and undo each other, so your limit may not hold."
+            : "AlDente’s helper is installed but not running right now. Keep AlDente quit while you use ChargeGuard — if it starts again, the two will undo each other’s settings."
+    }
 
     var body: some View {
         CGCard {
             HStack(alignment: .top, spacing: 14) {
-                PBIconTile(symbol: "exclamationmark.triangle.fill", tint: .orange, size: 40)
+                PBIconTile(symbol: "exclamationmark.triangle.fill", tint: model.conflictingToolRunning ? .orange : .yellow, size: 40)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Another battery tool is installed").font(.body.weight(.semibold))
-                    Text("AlDente’s helper was found on this Mac. Two charge managers change the same hardware settings and undo each other, so your limit may not hold.")
+                    Text(title).font(.body.weight(.semibold))
+                    Text(detail)
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                Spacer(minLength: 8)
+                PillButton("Re-apply Now", symbol: "arrow.clockwise") { model.perform(.reapply) }
+                    .disabled(!model.isHelperReady)
+                    .help("Write ChargeGuard’s charging settings to the hardware again (no password needed).")
             }
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
@@ -98,6 +114,10 @@ struct SettingsAboutCard: View {
             ToggleRow("Launch at Login", symbol: "arrow.right.circle",
                       subtitle: "Start ChargeGuard in the menu bar when you log in. The helper keeps managing charging either way.",
                       isOn: $model.prefs.launchAtLogin)
+            if model.prefs.launchAtLogin && !model.isPreview && LaunchAtLogin.requiresApproval {
+                PBNote(text: "macOS is waiting for your approval: allow ChargeGuard in System Settings › General › Login Items.",
+                       symbol: "exclamationmark.triangle.fill", tint: .orange)
+            }
         }
         .sheet(isPresented: $showWhatsNew) {
             SettingsWhatsNewSheet { showWhatsNew = false }

@@ -5,22 +5,44 @@ import ChargeGuardShared
 /// automatic-discharge switches.
 struct ChargeControlLimitCard: View {
     @Bindable var model: AppModel
+    /// Slider value while dragging; nil when idle. The limit is only sent on release, so a
+    /// slow drag doesn't push (and act on) every value it passes.
+    @State private var draftLimit: Double?
+
+    private var shownLimit: Int { draftLimit.map { Int($0.rounded()) } ?? model.config.chargeLimit }
 
     private var limitRange: ClosedRange<Int> { CGConstants.minimumChargeLimit...CGConstants.maximumChargeLimit }
 
     private var limit: Binding<Int> {
-        Binding(get: { model.config.chargeLimit },
+        Binding(get: { shownLimit },
                 set: { model.setChargeLimit(min(max($0, limitRange.lowerBound), limitRange.upperBound)) })
     }
 
     /// Slider binding: continuous movement, rounded to whole percents. (`step:` would
-    /// draw 81 tick marks on macOS.)
+    /// draw 81 tick marks on macOS.) Keyboard changes (no drag session) apply at once.
     private var sliderValue: Binding<Double> {
-        Binding(get: { Double(model.config.chargeLimit) },
-                set: { model.setChargeLimit(Int($0.rounded())) })
+        Binding(get: { draftLimit ?? Double(model.config.chargeLimit) },
+                set: { newValue in
+                    let rounded = newValue.rounded()
+                    if draftLimit != nil {
+                        draftLimit = rounded
+                    } else if Int(rounded) != model.config.chargeLimit {
+                        model.setChargeLimit(Int(rounded))
+                    }
+                })
+    }
+
+    private func sliderEditingChanged(_ editing: Bool) {
+        if editing {
+            draftLimit = Double(model.config.chargeLimit)
+        } else {
+            if let draft = draftLimit { model.setChargeLimit(Int(draft.rounded())) }
+            draftLimit = nil
+        }
     }
 
     private var limitSubtitle: String {
+        if draftLimit != nil { return "Release to set the limit to \(shownLimit)%." }
         let l = model.config.chargeLimit
         if l >= 100 { return "No limit — the battery charges to full like it normally would." }
         return "Charging stops at \(l)% and the battery holds there while the Mac stays plugged in."
@@ -49,18 +71,29 @@ struct ChargeControlLimitCard: View {
             HStack(spacing: 10) {
                 Text("\(limitRange.lowerBound)%").font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 Slider(value: sliderValue,
-                       in: Double(limitRange.lowerBound)...Double(limitRange.upperBound))
+                       in: Double(limitRange.lowerBound)...Double(limitRange.upperBound),
+                       onEditingChanged: sliderEditingChanged)
                     .accessibilityLabel("Charge limit")
-                    .accessibilityValue("\(model.config.chargeLimit) percent")
+                    .accessibilityValue("\(shownLimit) percent")
                 Text("\(limitRange.upperBound)%").font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
             .padding(.leading, 34)
 
             if !presets.isEmpty {
-                HStack(spacing: 10) {
-                    Text("Presets").font(.callout).foregroundStyle(.secondary)
-                    CGChoiceChips(presets, selection: model.config.chargeLimit, label: { "\($0)%" }) {
-                        model.setChargeLimit($0)
+                // Narrow windows: drop the label, then wrap the chips into rows of three.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        Text("Presets").font(.callout).foregroundStyle(.secondary).fixedSize()
+                        presetChips
+                    }
+                    presetChips
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(64), spacing: 8, alignment: .leading), count: 3),
+                              alignment: .leading, spacing: 8) {
+                        ForEach(presets, id: \.self) { value in
+                            CGChoiceChips([value], selection: model.config.chargeLimit, label: { "\($0)%" }) {
+                                model.setChargeLimit($0)
+                            }
+                        }
                     }
                 }
                 .padding(.leading, 34)
@@ -68,7 +101,7 @@ struct ChargeControlLimitCard: View {
 
             CGRowDivider(inset: 34)
 
-            ToggleRow("Use Hardware Percentage", symbol: "cpu",
+            ToggleRow("Decide Using Hardware Percentage", symbol: "cpu",
                       subtitle: hardwareSubtitle,
                       isOn: model.chargeConfigBinding(\.useHardwarePercentage))
 
@@ -83,7 +116,14 @@ struct ChargeControlLimitCard: View {
 
     private var hardwareSubtitle: String {
         let hw = String(format: "%.1f", model.battery.hardwarePercent)
-        return "Decide with the battery's own gauge (now \(hw)%) instead of the percentage macOS shows (\(model.battery.percent)%). The two often differ by a few points near full."
+        return "Stop charging by the battery's own gauge (now \(hw)%) instead of the percentage macOS shows (\(model.battery.percent)%). The two often differ by a few points near full. Which number ChargeGuard displays is set in Other › Show Hardware Percentage."
+    }
+
+    private var presetChips: some View {
+        CGChoiceChips(presets, selection: model.config.chargeLimit, label: { "\($0)%" }) {
+            model.setChargeLimit($0)
+        }
+        .fixedSize()
     }
 
     private var dischargeSubtitle: String {

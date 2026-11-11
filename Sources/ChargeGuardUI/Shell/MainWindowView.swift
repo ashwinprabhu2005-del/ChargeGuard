@@ -20,11 +20,30 @@ public struct MainWindowView: View {
                 .id(model.selectedPage) // fresh scroll position per page
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(Color(nsColor: .windowBackgroundColor))
+                .overlay(alignment: .top) { errorToast }
+                .animation(.snappy(duration: 0.25), value: model.lastError)
         }
         .frame(minWidth: 760, minHeight: 560)
         .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $model.showOnboarding) {
             OnboardingView(model: model)
+        }
+    }
+}
+
+extension MainWindowView {
+    /// Command and settings errors (and helper refusals) float over the page so a button
+    /// that "did nothing" always explains itself. Dismissible; clears itself after a while.
+    @ViewBuilder fileprivate var errorToast: some View {
+        if model.lastError != nil {
+            ShellErrorBanner(model: model)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color(nsColor: .windowBackgroundColor)))
+                .shadow(color: .black.opacity(0.18), radius: 10, y: 3)
+                .frame(maxWidth: 560)
+                .padding(.horizontal, 24)
+                .padding(.top, 14)
+                .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
 }
