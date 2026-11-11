@@ -17,8 +17,30 @@ public struct HelperOptions: Sendable {
     }
 }
 
+/// The root helper daemon: control loop, actuator, sleep handling and IPC server.
+/// See docs/ARCHITECTURE.md, "Helper daemon (HelperKit)".
 public final class HelperDaemon {
-    public init(options: HelperOptions) {}
+    private let options: HelperOptions
+    private let makeEnvironment: (HelperOptions) -> HelperEnvironment
+
+    public init(options: HelperOptions) {
+        self.options = options
+        makeEnvironment = { options in
+            HelperEnvironment.live(options: options, logger: HelperLogger(verbose: options.verbose))
+        }
+    }
+
+    /// Test seam: run the daemon against injected dependencies.
+    init(options: HelperOptions, environment: @escaping (HelperOptions) -> HelperEnvironment) {
+        self.options = options
+        makeEnvironment = environment
+    }
+
     /// Runs the daemon (blocks; never returns unless runSeconds > 0).
-    public func run() -> Int32 { 0 }
+    ///
+    /// Also returns after a termination signal (exit status 0, after macOS defaults were
+    /// restored) and on startup failure (non-zero).
+    public func run() -> Int32 {
+        DaemonRuntime(options: options, environment: makeEnvironment(options)).run()
+    }
 }
