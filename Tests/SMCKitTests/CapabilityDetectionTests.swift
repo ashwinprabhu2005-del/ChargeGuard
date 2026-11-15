@@ -32,25 +32,52 @@ final class CapabilityDetectionTests: XCTestCase {
                                     "ACLC ui8, 1 byte, attributes 0xd4"])
     }
 
-    /// macOS 26.7 / 27 firmware: CHTE, CH0B and CH0C become zero-size placeholders; CHIE stays.
-    func testFirmwarePlaceholdersAreExplained() {
+    /// macOS 26.7 / 27 firmware: CHTE, CH0B and CH0C become zero-size placeholders; CHIE stays,
+    /// so the limit is held through the adapter input ("adapter mode").
+    func testFirmwarePlaceholdersSwitchToAdapterMode() {
         var table = Self.m5
         table["CHTE"] = .placeholder(Self.info("CHTE", 0, "ui32", 0xD4))
         table["CH0B"] = .placeholder(Self.info("CH0B", 0, "hex_", 0xD4))
         table["CH0C"] = .placeholder(Self.info("CH0C", 0, "hex_", 0xD4))
         let d = detect(table)
-        XCTAssertEqual(d.capabilities.chargingScheme, .none)
+        XCTAssertEqual(d.capabilities.chargingScheme, .adapterOnly)
         XCTAssertEqual(d.capabilities.adapterScheme, .chie, "the adapter key keeps working")
-        XCTAssertEqual(d.capabilities.unsupportedReason,
-                       "Charge limiting is blocked by this macOS/firmware version (CHTE is an empty placeholder)")
+        XCTAssertTrue(d.capabilities.supportsChargeLimit)
+        XCTAssertTrue(d.capabilities.limitsViaAdapter)
+        XCTAssertFalse(d.capabilities.hasChargingKey, "no charging key may be written in adapter mode")
+        XCTAssertNil(d.capabilities.unsupportedReason)
         XCTAssertTrue(d.diagnostics.contains("CHTE is an empty placeholder (size 0) on this firmware — not used"))
+        XCTAssertTrue(d.diagnostics.contains { $0.contains("adapter mode") })
     }
 
-    func testAccessDeniedIsExplained() {
+    /// The macOS 27.2 key table of the target Mac: CHTE is simply gone, CHIE and ACLC remain.
+    func testMissingChargingKeyOnMacOS27UsesAdapterMode() {
+        var table = Self.m5
+        table["CHTE"] = nil
+        let d = detect(table)
+        XCTAssertEqual(d.capabilities.chargingScheme, .adapterOnly)
+        XCTAssertEqual(d.capabilities.adapterScheme, .chie)
+        XCTAssertTrue(d.capabilities.hasMagSafeLED)
+        XCTAssertNil(d.capabilities.unsupportedReason)
+    }
+
+    func testAccessDeniedChargingKeyUsesAdapterMode() {
         var table = Self.m5
         table["CHTE"] = .accessDenied
         let d = detect(table)
+        XCTAssertEqual(d.capabilities.chargingScheme, .adapterOnly)
+        XCTAssertNil(d.capabilities.unsupportedReason)
+    }
+
+    /// Neither a charging key nor the adapter key: nothing can be controlled, and the reason says why.
+    func testNoUsableKeyAtAllIsExplained() {
+        var table = Self.m5
+        table["CHTE"] = .accessDenied
+        table["CHIE"] = .absent
+        let d = detect(table)
         XCTAssertEqual(d.capabilities.chargingScheme, .none)
+        XCTAssertEqual(d.capabilities.adapterScheme, .none)
+        XCTAssertFalse(d.capabilities.supportsChargeLimit)
         XCTAssertEqual(d.capabilities.unsupportedReason,
                        "Charge limiting is blocked by this macOS/firmware version (access to CHTE is denied)")
     }

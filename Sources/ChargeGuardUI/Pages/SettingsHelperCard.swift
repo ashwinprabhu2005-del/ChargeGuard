@@ -167,6 +167,7 @@ struct SettingsHelperCard: View {
         switch model.capabilities.chargingScheme {
         case .chte: return "CHTE"
         case .ch0bch0c: return "CH0B + CH0C"
+        case .adapterOnly: return "None (adapter mode)"
         case .none: return "Not found"
         }
     }

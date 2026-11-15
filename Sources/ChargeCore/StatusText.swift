@@ -53,6 +53,11 @@ enum StatusText {
 
     static func sailing(resumesAt lowerBound: Int) -> String { "Sailing — charging resumes at \(lowerBound)%" }
 
+    /// Adapter mode: the limit is held by running the Mac on its battery.
+    static func adapterHold(limit: Int, resumesAt lowerBound: Int) -> String {
+        "Limit \(limit)% reached — on battery power, charging resumes at \(lowerBound)%"
+    }
+
     static func discharging(to target: Int, now percent: Int) -> String {
         "Discharging to \(target)% (now \(percent)%)"
     }

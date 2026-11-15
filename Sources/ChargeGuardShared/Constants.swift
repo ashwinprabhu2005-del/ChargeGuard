@@ -3,14 +3,14 @@ import Foundation
 /// Global constants shared by the app, the root helper daemon and the CLI.
 public enum CGConstants {
     public static let appName = "ChargeGuard"
-    public static let appVersion = "1.0.0"
+    public static let appVersion = "1.1.0"
     public static let appBundleID = "com.chargeguard.app"
     public static let helperLabel = "com.chargeguard.helper"
     public static let cliBundleID = "com.chargeguard.cli"
 
     /// Version of the helper daemon binary. The app compares this with the running helper
     /// and offers to update the helper when they differ.
-    public static let helperVersion = "1.0.0"
+    public static let helperVersion = "1.1.0"
     /// Bump when the IPC wire format changes incompatibly.
     public static let protocolVersion = 1
 

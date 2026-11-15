@@ -139,18 +139,20 @@ enum LimitRule {
         if percent >= limit {
             if config.sailingMode { state.sailingHold = true }
             if reportsLimitReached(ctx, events: events) { events.append(.limitReached(limit)) }
-            return holdAtLimit(limit)
+            return holdAtLimit(limit, ctx)
         }
 
         if config.sailingMode && state.sailingHold && percent > config.sailingLowerBound {
-            return Outcome(chargingEnabled: false, mode: .sailing,
-                           message: StatusText.sailing(resumesAt: config.sailingLowerBound), led: .holding)
+            let message = ctx.capabilities.limitsViaAdapter
+                ? StatusText.adapterHold(limit: limit, resumesAt: config.sailingLowerBound)
+                : StatusText.sailing(resumesAt: config.sailingLowerBound)
+            return Outcome(chargingEnabled: false, mode: .sailing, message: message, led: .holding)
         }
 
         if debounceHoldsChargingOff(ctx, state: state) {
             // The percentage dipped right after charging stopped at the limit (gauge noise):
             // keep holding instead of flapping the charger on and off.
-            return holdAtLimit(limit)
+            return holdAtLimit(limit, ctx)
         }
 
         state.sailingHold = false
@@ -190,8 +192,11 @@ enum LimitRule {
         return config.sailingMode && state.sailingHold && ctx.percent > config.sailingLowerBound
     }
 
-    private static func holdAtLimit(_ limit: Int) -> Outcome {
-        Outcome(chargingEnabled: false, mode: .limitReached, message: StatusText.limitReached(limit), led: .holding)
+    private static func holdAtLimit(_ limit: Int, _ ctx: EvaluationContext) -> Outcome {
+        let message = ctx.capabilities.limitsViaAdapter
+            ? StatusText.adapterHold(limit: limit, resumesAt: ctx.config.sailingLowerBound)
+            : StatusText.limitReached(limit)
+        return Outcome(chargingEnabled: false, mode: .limitReached, message: message, led: .holding)
     }
 
     /// Never with the lid closed: cutting the adapter input would put a Mac in clamshell

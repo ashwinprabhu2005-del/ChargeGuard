@@ -113,6 +113,7 @@ enum Format {
         switch scheme {
         case .chte: return "CHTE"
         case .ch0bch0c: return "CH0B/CH0C"
+        case .adapterOnly: return "adapter mode"
         case .none: return "not supported"
         }
     }

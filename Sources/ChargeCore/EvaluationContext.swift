@@ -46,9 +46,19 @@ struct EvaluationContext {
     let previousMode: ControlMode?
     let previousLimit: Int?
 
+    /// Smallest hysteresis (percentage points below the limit) used in adapter mode.
+    static let adapterModeMinimumBand = 4
+
     init(config rawConfig: ChargeConfig, state: ControllerState, reading: BatteryReading,
          capabilities: HardwareCapabilities, now: Date) {
-        let config = rawConfig.validated()
+        var config = rawConfig.validated()
+        if capabilities.limitsViaAdapter && config.hasLimit {
+            // No charging key: the limit is held by cutting the adapter input. Without a band
+            // the adapter would flip on and off with every 1% of drift, so the sailing logic
+            // (hold at the limit, resume `band` points lower) is always on in this mode.
+            config.sailingMode = true
+            config.sailingRange = max(config.sailingRange, Self.adapterModeMinimumBand)
+        }
         self.config = config
         self.reading = reading
         self.capabilities = capabilities

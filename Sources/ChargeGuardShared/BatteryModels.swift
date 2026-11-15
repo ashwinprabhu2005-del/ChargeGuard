@@ -246,6 +246,10 @@ public enum ChargingKeyScheme: String, Codable, Sendable {
     /// zero-size placeholder with the macOS 26.7 / 27 firmware, which ends up as `.none`.
     case chte
     case ch0bch0c    // older Apple Silicon firmware: CH0B + CH0C (0x02 = inhibit, 0x00 = allow)
+    /// macOS 26.7 / 27 firmware removed (or locked) every charging-inhibit key, but the
+    /// adapter-input key (CHIE / CH0I) still works. The limit is then held by cutting the
+    /// adapter input at the limit and restoring it a few percent lower ("adapter mode").
+    case adapterOnly
     case none
 }
 
@@ -281,6 +285,11 @@ public struct HardwareCapabilities: Codable, Equatable, Sendable {
         self.unsupportedReason = unsupportedReason
     }
 
+    /// A charge limit can be enforced (with a charging key, or in adapter mode).
     public var supportsChargeLimit: Bool { chargingScheme != .none }
+    /// Charging itself can be inhibited with an SMC key (CHTE or CH0B/CH0C).
+    public var hasChargingKey: Bool { chargingScheme == .chte || chargingScheme == .ch0bch0c }
+    /// The limit is enforced by switching the adapter input off and on (no charging key).
+    public var limitsViaAdapter: Bool { chargingScheme == .adapterOnly }
     public var supportsDischarge: Bool { adapterScheme != .none }
 }

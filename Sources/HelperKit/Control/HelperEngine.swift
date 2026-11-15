@@ -148,7 +148,10 @@ final class HelperEngine: HelperRequestHandling {
                         "charging key \(caps.chargingScheme.rawValue), adapter key \(caps.adapterScheme.rawValue), " +
                         "MagSafe LED \(caps.hasMagSafeLED ? "yes" : "no"), root \(caps.canWrite ? "yes" : "no")" +
                         (env.dryRun ? " [dry-run]" : ""))
-            if !caps.supportsChargeLimit {
+            if caps.limitsViaAdapter {
+                logger.info("no charging-inhibit SMC key on this firmware: holding the limit with the adapter input " +
+                            "(adapter mode: input off at the limit, back on a few percent lower)")
+            } else if !caps.supportsChargeLimit {
                 logger.warn("no charging-control SMC key found: charge limiting is unavailable on this Mac")
             }
             if let tool = env.conflictingTool() {
@@ -368,7 +371,7 @@ final class HelperEngine: HelperRequestHandling {
         let decision = lastDecision ?? ControlDecision(mode: .disabled, message: "Starting…")
         let hardware = actuator.hardware
         let caps = actuator.capabilities
-        let charging = caps.supportsChargeLimit
+        let charging = caps.hasChargingKey
             ? actuator.observedChargingEnabled ?? state.appliedChargingEnabled ?? hardware.readChargingEnabled()
             : nil
         let adapter = caps.supportsDischarge

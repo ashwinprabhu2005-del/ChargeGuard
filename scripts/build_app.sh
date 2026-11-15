@@ -23,7 +23,7 @@ TRIPLE="arm64-apple-macos${MIN_MACOS}"
 BUILD_NUMBER="1"
 # Keep the bundle version in sync with CGConstants.appVersion.
 VERSION="$(sed -n 's/.*static let appVersion = "\([^"]*\)".*/\1/p' Sources/ChargeGuardShared/Constants.swift | head -n 1)"
-VERSION="${VERSION:-1.0.0}"
+VERSION="${VERSION:-1.1.0}"
 
 APP="$ROOT/build/$APP_NAME.app"
 CONTENTS="$APP/Contents"

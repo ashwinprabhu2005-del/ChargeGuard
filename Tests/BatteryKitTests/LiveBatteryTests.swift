@@ -24,13 +24,13 @@ final class LiveBatteryTests: XCTestCase {
         XCTAssertTrue((30...150).contains(s.healthPercent), "health \(s.healthPercent) %")
         XCTAssertGreaterThanOrEqual(s.cycleCount, 0)
         XCTAssertGreaterThan(s.designCycleCount, 0)
-        XCTAssertFalse(s.cellVoltagesmV.isEmpty)
+        // Cell voltages are optional: macOS 27 no longer publishes them.
         for mv in s.cellVoltagesmV { XCTAssertTrue((2500...4600).contains(mv), "cell \(mv) mV") }
         if let t = s.timeToEmptyMinutes { XCTAssertTrue((1..<65535).contains(t)) }
         if let t = s.timeToFullMinutes { XCTAssertTrue((1..<65535).contains(t)) }
         if let w = s.systemPowerW { XCTAssertTrue((0...300).contains(w), "system \(w) W") }
         if s.externalConnected { XCTAssertTrue(s.adapterPhysicallyConnected) }
-        XCTAssertNotNil(s.healthCondition)
+        // The condition string is optional: macOS 27 no longer publishes it in the registry.
         if ProcessInfo.processInfo.isLowPowerModeEnabled { XCTAssertTrue(s.lowPowerModeEnabled) }
     }
 
@@ -45,8 +45,10 @@ final class LiveBatteryTests: XCTestCase {
     func testRawPropertiesContainGaugeData() throws {
         _ = try liveSnapshot()
         let raw = BatteryReader.rawProperties()
-        XCTAssertNotNil(raw["DesignCapacity"])
-        XCTAssertNotNil(raw["AppleRawMaxCapacity"])
+        // macOS 27 moved the raw capacity fields from the registry root into `BatteryData`.
+        let data = raw["BatteryData"] as? [String: Any] ?? [:]
+        XCTAssertNotNil(raw["DesignCapacity"] ?? data["DesignCapacity"])
+        XCTAssertNotNil(raw["AppleRawMaxCapacity"] ?? data["AppleRawMaxCapacity"])
         XCTAssertNotNil(raw["BatteryData"])
     }
 

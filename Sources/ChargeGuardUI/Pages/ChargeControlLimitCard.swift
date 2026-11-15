@@ -99,6 +99,12 @@ struct ChargeControlLimitCard: View {
                 .padding(.leading, 34)
             }
 
+            if model.capabilities.limitsViaAdapter {
+                CGNoteBox("This macOS version no longer lets apps stop charging directly, so ChargeGuard holds the limit another way: at the limit it switches the Mac to battery power (the charger stays plugged in), and turns the charger back on a few percent lower. The battery stays in that band instead of charging to 100%. While the Mac sleeps, or the lid is closed, the charger stays on.",
+                          title: "How the limit works on this Mac", symbol: "arrow.triangle.2.circlepath")
+                    .padding(.leading, 34)
+            }
+
             CGRowDivider(inset: 34)
 
             ToggleRow("Decide Using Hardware Percentage", symbol: "cpu",

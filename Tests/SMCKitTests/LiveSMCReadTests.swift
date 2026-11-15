@@ -151,7 +151,7 @@ final class LiveSMCReadTests: XCTestCase {
         // Reads the charging state through ChargingHardware without touching any setter.
         let smc = try liveSMC()
         let hw = ChargingHardware(smc: smc, dryRun: false)
-        try XCTSkipIf(hw.capabilities.chargingScheme == .none)
+        try XCTSkipIf(!hw.capabilities.hasChargingKey)
         XCTAssertNotNil(hw.readChargingEnabled())
         if hw.capabilities.adapterScheme != .none { XCTAssertNotNil(hw.readAdapterEnabled()) }
     }

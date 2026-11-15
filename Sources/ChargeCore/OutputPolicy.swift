@@ -7,12 +7,23 @@ enum OutputPolicy {
     static func decision(from outcome: Outcome, context ctx: EvaluationContext,
                          events: [ControlEvent]) -> ControlDecision {
         ControlDecision(chargingEnabled: outcome.chargingEnabled,
-                        adapterEnabled: outcome.adapterEnabled,
+                        adapterEnabled: adapterEnabled(for: outcome, context: ctx),
                         led: ledColor(for: outcome.led, context: ctx),
                         preventIdleSleep: preventsIdleSleep(outcome, config: ctx.config),
                         mode: outcome.mode,
                         message: outcome.message,
                         events: events)
+    }
+
+    /// The adapter input state. Normally the rules decide it (forced discharge). In adapter mode
+    /// — firmware without a charging-inhibit key — "hold charging" can only be done by cutting
+    /// the adapter input, so every hold while plugged in switches it off. Not with the lid
+    /// closed (cutting the input would put a Mac in clamshell mode to sleep) and not on
+    /// battery (nothing to cut; the next plug-in is handled within seconds).
+    static func adapterEnabled(for outcome: Outcome, context ctx: EvaluationContext) -> Bool {
+        guard ctx.capabilities.limitsViaAdapter, ctx.config.controlEnabled, outcome.adapterEnabled,
+              !outcome.chargingEnabled, ctx.pluggedIn, !ctx.lidClosed else { return outcome.adapterEnabled }
+        return false
     }
 
     /// LED mapping:

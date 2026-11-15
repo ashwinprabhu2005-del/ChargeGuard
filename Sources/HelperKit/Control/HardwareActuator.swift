@@ -135,7 +135,7 @@ final class HardwareActuator {
                 problems.append("adapter still disabled")
             }
         }
-        if caps.supportsChargeLimit {
+        if caps.hasChargingKey {
             let readBack = hardware.readChargingEnabled()
             observedChargingEnabled = readBack
             if readBack == true {
@@ -202,7 +202,7 @@ final class HardwareActuator {
         let hardware = self.hardware
         let smcKey = caps.chargingScheme == .ch0bch0c ? "CH0B/CH0C" : "CHTE"
         return BoolKey(key: .charging, name: "charging", label: "charging inhibit (\(smcKey))",
-                       isSupported: caps.supportsChargeLimit, applied: \.appliedChargingEnabled,
+                       isSupported: caps.hasChargingKey, applied: \.appliedChargingEnabled,
                        write: { try hardware.setChargingEnabled($0) }, read: { hardware.readChargingEnabled() },
                        failure: { "Could not \($0 ? "enable" : "inhibit") charging" })
     }

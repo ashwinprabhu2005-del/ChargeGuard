@@ -43,10 +43,15 @@ enum BatterySnapshotParser {
         s.lowPowerModeEnabled = lowPower
 
         // MARK: Capacity & percentages
-        s.currentCapacitymAh = RegistryValue.int(r["AppleRawCurrentCapacity"]) ?? 0
-        s.maxCapacitymAh = RegistryValue.int(r["AppleRawMaxCapacity"]) ?? 0
-        s.designCapacitymAh = RegistryValue.int(r["DesignCapacity"]) ?? RegistryValue.int(batteryData["DesignCapacity"]) ?? 0
-        s.nominalCapacitymAh = RegistryValue.int(r["NominalChargeCapacity"]) ?? 0
+        // macOS 27 moved the raw capacity fields from the registry root into `BatteryData`;
+        // older releases have them at the root. Accept both.
+        func capacity(_ key: String) -> Int? {
+            RegistryValue.int(r[key]) ?? RegistryValue.int(batteryData[key])
+        }
+        s.currentCapacitymAh = capacity("AppleRawCurrentCapacity") ?? 0
+        s.maxCapacitymAh = capacity("AppleRawMaxCapacity") ?? 0
+        s.designCapacitymAh = capacity("DesignCapacity") ?? 0
+        s.nominalCapacitymAh = capacity("NominalChargeCapacity") ?? 0
 
         s.percent = uiPercent(current: r["CurrentCapacity"], max: r["MaxCapacity"])
             ?? uiPercent(current: ps["Current Capacity"], max: ps["Max Capacity"])

@@ -154,12 +154,20 @@ public final class ChargingHardware: ChargingHardwareControlling, @unchecked Sen
 
         let led = status(.aclc).isUsable
 
+        // macOS 26.7 / 27 firmware removed or locked every charging-inhibit key. The adapter
+        // input key still works, so the limit can be held by cutting the adapter at the limit
+        // and restoring it a few percent lower ("adapter mode").
         var unsupportedReason: String?
         if charging == .none {
-            let chargingKeys = [ControlKeySpec.chte, .ch0b, .ch0c].compactMap { spec in
-                statuses[spec.key].map { (key: spec.key, status: $0) }
+            if adapter != .none {
+                charging = .adapterOnly
+                diagnostics.append("no charging-inhibit key on this firmware: holding the limit with the adapter input (adapter mode)")
+            } else {
+                let chargingKeys = [ControlKeySpec.chte, .ch0b, .ch0c].compactMap { spec in
+                    statuses[spec.key].map { (key: spec.key, status: $0) }
+                }
+                unsupportedReason = ControlKeyStatus.unsupportedReason(for: chargingKeys)
             }
-            unsupportedReason = ControlKeyStatus.unsupportedReason(for: chargingKeys)
         }
 
         let capabilities = HardwareCapabilities(chargingScheme: charging, adapterScheme: adapter, hasMagSafeLED: led,
@@ -202,6 +210,10 @@ public final class ChargingHardware: ChargingHardwareControlling, @unchecked Sen
             let v: UInt8 = enabled ? 0x00 : 0x02
             try write("CH0B", [v])
             if writesCH0C { try write("CH0C", [v]) }
+        case .adapterOnly:
+            // No charging key on this firmware: the limit is held through the adapter input
+            // (see `setAdapterEnabled`), so there is nothing to write here.
+            break
         case .none:
             throw SMCError.keyNotFound("CHTE/CH0B")
         }
@@ -238,7 +250,7 @@ public final class ChargingHardware: ChargingHardwareControlling, @unchecked Sen
         case .ch0bch0c:
             guard let b = try? smc.readBytes("CH0B"), let first = b.first else { return nil }
             return first == 0x00
-        case .none:
+        case .adapterOnly, .none:
             return nil
         }
     }
@@ -268,7 +280,7 @@ public final class ChargingHardware: ChargingHardwareControlling, @unchecked Sen
         if capabilities.adapterScheme != .none {
             do { try setAdapterEnabled(true) } catch { log("restoreDefaults: adapter: \(error.localizedDescription)") }
         }
-        if capabilities.chargingScheme != .none {
+        if capabilities.hasChargingKey {
             do { try setChargingEnabled(true) } catch { log("restoreDefaults: charging: \(error.localizedDescription)") }
         }
         if capabilities.hasMagSafeLED {
