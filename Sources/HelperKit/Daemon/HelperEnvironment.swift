@@ -1,5 +1,6 @@
 import Foundation
 import ChargeGuardShared
+import BatteryKit
 import SMCKit
 
 /// Every dependency of the daemon, injected so the control loop, actuator and IPC can run
@@ -14,6 +15,10 @@ struct HelperEnvironment {
     var policy: ChargePolicy
     var assertion: PowerAssertionControlling
     var lowPowerMode: LowPowerModeControlling
+    /// macOS's own Charge Limit, which Bypass sets (see `MacOSLimitManager`).
+    var macOSLimit: MacOSLimitControlling = UnavailableMacOSLimit()
+    /// A ChargeGuard 1.2 note about the user's previous macOS limit, to take over from.
+    var legacyLimitMemory: () -> LegacyLimitMemory? = { nil }
     var authorizer: PeerAuthorizing
     var paths: HelperPaths
     var logger: HelperLogger
@@ -53,6 +58,8 @@ struct HelperEnvironment {
                                  policy: StandardChargePolicy(),
                                  assertion: assertion,
                                  lowPowerMode: PMSetLowPowerMode(),
+                                 macOSLimit: SystemMacOSLimit(),
+                                 legacyLimitMemory: { LegacyLimitMemory.find() },
                                  authorizer: AdminGroupAuthorizer(),
                                  paths: .fromEnvironment(),
                                  logger: logger,

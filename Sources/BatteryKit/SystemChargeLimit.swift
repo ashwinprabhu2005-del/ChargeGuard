@@ -23,6 +23,17 @@ enum SystemChargeLimitParser {
     /// The lowest limit among the active (not terminated) entries, 100 when none is below
     /// 100 or the list is empty, nil when the output cannot be understood.
     static func effectiveLimit(fromPMSetOutput output: String) -> Int? {
+        entries(in: output).map { $0.min() ?? 100 }
+    }
+
+    /// Every active (not terminated) limit macOS lists, in order. Empty when it says that no
+    /// limits are set, nil when the output cannot be understood (e.g. macOS before 26.4).
+    static func limits(fromPMSetOutput output: String) -> [Int]? {
+        if output.contains("No battery level limits set") { return [] }
+        return entries(in: output)
+    }
+
+    private static func entries(in output: String) -> [Int]? {
         guard let open = output.firstIndex(of: "("), let close = output.lastIndex(of: ")"), open < close else {
             return nil
         }
@@ -37,7 +48,7 @@ enum SystemChargeLimitParser {
             guard let soc = RegistryValue.int(entry["chargeSocLimitSoc"]), (1...100).contains(soc) else { continue }
             limits.append(soc)
         }
-        return limits.min() ?? 100
+        return limits
     }
 }
 

@@ -129,6 +129,7 @@ extension HelperEngine {
     private func resetToDefaults() -> HelperResponse {
         logger.info("resetting configuration and state to defaults")
         actuator.restoreDefaults(state: &state)
+        macOSLimit.restoreOriginal(reason: "reset to defaults", now: env.clock.now, force: true)
         if env.assertion.isHeld { env.assertion.release() }
         var fresh = ControllerState()
         fresh.appliedChargingEnabled = state.appliedChargingEnabled

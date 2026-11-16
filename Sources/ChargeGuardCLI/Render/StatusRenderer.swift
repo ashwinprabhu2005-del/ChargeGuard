@@ -31,6 +31,21 @@ enum StatusRenderer {
         return "On (\(config.sailingRange)% range — charging resumes at \(config.sailingLowerBound)%)"
     }
 
+    static func bypassText(_ status: HelperStatus) -> String {
+        let config = status.config
+        guard status.capabilities.limitsViaAdapter else { return "Not needed (this Mac's charge limit keeps the adapter on)" }
+        guard config.bypassMode else { return "Off" }
+        guard config.hasLimit else { return "On — nothing to hold at a limit of 100%" }
+        guard let limit = status.macOSLimit else { return "On (helper too old to report macOS's limit)" }
+        if !limit.supported { return "On — macOS's Charge Limit isn't available, holding the limit by switching to battery power" }
+        if let problem = limit.problem { return "On — \(problem)" }
+        if limit.waitingForCharger {
+            return "On — macOS holds \(config.chargeLimit)% while the charger is connected (the adapter input is off for now)"
+        }
+        if limit.verified { return "On (macOS holds the battery at \(config.chargeLimit)%, the Mac runs on the adapter)" }
+        return "On (asking macOS to hold \(config.chargeLimit)%…)"
+    }
+
     static func heatText(_ config: ChargeConfig) -> String {
         config.heatProtection ? "On (pause charging at \(Format.number(config.maxTemperatureC)) °C)" : "Off"
     }
@@ -86,7 +101,8 @@ enum StatusRenderer {
         if !caps.supportsChargeLimit {
             control.append(("Unavailable", caps.unsupportedReason ?? "This Mac has no supported charging-control key"))
         }
-        if let systemLimit = status.reading?.systemChargeLimit, systemLimit < 100 {
+        if let systemLimit = status.reading?.systemChargeLimit, systemLimit < 100,
+           !(config.bypassActive && systemLimit == config.chargeLimit) {
             control.append(("macOS Charge Limit", "\(systemLimit)% — set System Settings › Battery › Charge Limit to 100% " +
                             "so Top Up and calibration can charge to full"))
         }
@@ -102,6 +118,9 @@ enum StatusRenderer {
         var settings: [(String, String)] = [
             ("Automatic discharge", Format.onOff(config.automaticDischarge)),
             ("Sailing mode", sailingText(config)),
+        ]
+        if caps.limitsViaAdapter { settings.append(("Bypass", bypassText(status))) }
+        settings += [
             ("Heat protection", heatText(config)),
             ("Percentage source", config.useHardwarePercentage ? "Hardware (gas gauge)" : "macOS displayed"),
             ("Sleep behavior", config.sleepBehavior.title),

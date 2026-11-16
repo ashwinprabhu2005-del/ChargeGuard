@@ -2,6 +2,7 @@ import Foundation
 import ChargeCore
 import ChargeGuardShared
 import SMCKit
+import BatteryKit
 @testable import HelperKit
 
 struct FakeError: Error, LocalizedError {
@@ -318,4 +319,41 @@ extension Calendar {
         c.timeZone = TimeZone(identifier: "UTC")!
         return c
     }()
+}
+
+
+/// A fake macOS Charge Limit: stored settings plus the limits macOS "enforces". A reload makes
+/// the enforced limits follow the stored one (unless `reloadTakesEffect` is false).
+final class FakeMacOSLimit: MacOSLimitControlling {
+    var supported = true
+    var storedLimit: Int? = 100
+    var storedFeature: Int? = 1
+    var active: [Int]? = []
+    var reloadTakesEffect = true
+    private(set) var writes: [Int?] = []
+    private(set) var reloads = 0
+
+    func isSupported() -> Bool { supported }
+
+    func stored() -> StoredLimit { StoredLimit(limit: storedLimit, featureState: storedFeature) }
+
+    func setStored(limit: StoredChange, featureState: StoredChange) throws {
+        switch limit {
+        case .leave: break
+        case .remove: storedLimit = nil; writes.append(nil)
+        case .set(let value): storedLimit = value; writes.append(value)
+        }
+        switch featureState {
+        case .leave: break
+        case .remove: storedFeature = nil
+        case .set(let value): storedFeature = value
+        }
+    }
+
+    func postReload() {
+        reloads += 1
+        if reloadTakesEffect { active = storedLimit.map { [$0, $0] } ?? [] }
+    }
+
+    func activeLimits() -> [Int]? { active }
 }

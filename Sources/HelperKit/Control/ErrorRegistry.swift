@@ -8,7 +8,8 @@ struct ErrorRegistry {
         /// `progress`: a discharge or calibration was ended automatically (e.g. the battery
         /// level stopped moving); shown for a while so the user learns why it stopped.
         /// `sleep`: sleep/wake notifications are unavailable.
-        case hardware, conflict, progress, sleep, powerAssertion, lowPowerMode, persistence, history, healthLog
+        /// `macOSLimit`: Bypass wants macOS's Charge Limit set, and macOS does not enforce it.
+        case hardware, conflict, progress, sleep, powerAssertion, lowPowerMode, macOSLimit, persistence, history, healthLog
 
         static func < (lhs: Source, rhs: Source) -> Bool { lhs.rawValue < rhs.rawValue }
     }

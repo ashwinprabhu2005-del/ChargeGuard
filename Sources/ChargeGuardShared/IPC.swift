@@ -83,6 +83,57 @@ public struct HelperResponse: Codable, Sendable {
     public static func failure(_ message: String) -> HelperResponse { HelperResponse(ok: false, error: message) }
 }
 
+/// ChargeGuard's view of macOS's own Charge Limit (System Settings › Battery), which Bypass uses
+/// to hold the battery at the limit while the Mac runs on the adapter.
+public struct MacOSLimitStatus: Codable, Equatable, Sendable {
+    /// This Mac's macOS has a Charge Limit the helper can drive.
+    public var supported: Bool
+    /// The limit ChargeGuard wants macOS to hold; nil when it is not managing it.
+    public var wanted: Int?
+    /// The limits macOS reports enforcing right now; nil when they could not be read.
+    public var active: [Int]?
+    /// macOS enforces the wanted limit.
+    public var verified: Bool
+    /// ChargeGuard changed macOS's limit and will put the previous one back.
+    public var managed: Bool
+    /// The limit macOS had stored before ChargeGuard took over (nil = none).
+    public var originalLimit: Int?
+    /// Why the wanted limit is not in force (nil when it is, or when not managing it).
+    public var problem: String?
+    /// macOS sees no charger (ChargeGuard has the adapter input cut, or the cable is out): it drops
+    /// its limit meanwhile and takes it up again when the charger is back, so nothing is verified.
+    public var waitingForCharger: Bool
+
+    public init(supported: Bool = false, wanted: Int? = nil, active: [Int]? = nil, verified: Bool = false,
+                managed: Bool = false, originalLimit: Int? = nil, problem: String? = nil,
+                waitingForCharger: Bool = false) {
+        self.supported = supported
+        self.wanted = wanted
+        self.active = active
+        self.verified = verified
+        self.managed = managed
+        self.originalLimit = originalLimit
+        self.problem = problem
+        self.waitingForCharger = waitingForCharger
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case supported, wanted, active, verified, managed, originalLimit, problem, waitingForCharger
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        supported = try c.decodeIfPresent(Bool.self, forKey: .supported) ?? false
+        wanted = try c.decodeIfPresent(Int.self, forKey: .wanted)
+        active = try c.decodeIfPresent([Int].self, forKey: .active)
+        verified = try c.decodeIfPresent(Bool.self, forKey: .verified) ?? false
+        managed = try c.decodeIfPresent(Bool.self, forKey: .managed) ?? false
+        originalLimit = try c.decodeIfPresent(Int.self, forKey: .originalLimit)
+        problem = try c.decodeIfPresent(String.self, forKey: .problem)
+        waitingForCharger = try c.decodeIfPresent(Bool.self, forKey: .waitingForCharger) ?? false
+    }
+}
+
 /// Everything the UI needs to know about the helper's view of the world.
 public struct HelperStatus: Codable, Equatable, Sendable {
     public var helperVersion: String
@@ -104,6 +155,8 @@ public struct HelperStatus: Codable, Equatable, Sendable {
     public var lowPowerModeEnabled: Bool?
     public var reading: BatteryReading?
     public var lastError: String?
+    /// macOS's own Charge Limit as the helper sees it (nil from helpers older than 1.3.0).
+    public var macOSLimit: MacOSLimitStatus?
     public var startedAt: Date
     public var updatedAt: Date
 
@@ -113,7 +166,7 @@ public struct HelperStatus: Codable, Equatable, Sendable {
                 mode: ControlMode = .disabled, statusMessage: String = "", chargingEnabled: Bool = true,
                 adapterEnabled: Bool = true, led: LEDColor = .system, sleepPrevented: Bool = false,
                 lowPowerModeEnabled: Bool? = nil, reading: BatteryReading? = nil, lastError: String? = nil,
-                startedAt: Date = Date(), updatedAt: Date = Date()) {
+                macOSLimit: MacOSLimitStatus? = nil, startedAt: Date = Date(), updatedAt: Date = Date()) {
         self.helperVersion = helperVersion
         self.protocolVersion = protocolVersion
         self.dryRun = dryRun
@@ -129,6 +182,7 @@ public struct HelperStatus: Codable, Equatable, Sendable {
         self.lowPowerModeEnabled = lowPowerModeEnabled
         self.reading = reading
         self.lastError = lastError
+        self.macOSLimit = macOSLimit
         self.startedAt = startedAt
         self.updatedAt = updatedAt
     }

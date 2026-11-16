@@ -50,7 +50,7 @@ enum CommandHandler {
         if let rejection = rejectUnlessControllable(config: config, state: state, capabilities: capabilities) {
             return rejection
         }
-        if let rejection = rejectIfSystemLimitBlocks("Top Up", reading: reading) { return rejection }
+        if let rejection = rejectIfSystemLimitBlocks("Top Up", config: config, reading: reading) { return rejection }
         if state.topUpActive { return CommandResult(ok: true, message: "Top Up is already running") }
         state.topUpActive = true
         DischargeRule.finish(&state)
@@ -118,7 +118,7 @@ enum CommandHandler {
         if let running = state.calibration {
             return CommandResult(ok: true, message: "Calibration is already running (step \(running.step.index)/\(CalibrationStep.allCases.count))")
         }
-        if let rejection = rejectIfSystemLimitBlocks("calibration", reading: reading) { return rejection }
+        if let rejection = rejectIfSystemLimitBlocks("calibration", config: config, reading: reading) { return rejection }
         state.calibration = CalibrationState(step: .chargeToFull, startedAt: now, stepStartedAt: now)
         state.topUpActive = false
         DischargeRule.finish(&state)
@@ -222,8 +222,11 @@ enum CommandHandler {
 
     /// macOS's own Charge Limit (below 100%) stops charging before 100%: an activity that
     /// needs a full battery would wait forever, so it is refused with the fix.
-    private static func rejectIfSystemLimitBlocks(_ activity: String, reading: BatteryReading?) -> CommandResult? {
+    private static func rejectIfSystemLimitBlocks(_ activity: String, config: ChargeConfig,
+                                                  reading: BatteryReading?) -> CommandResult? {
         guard let systemLimit = reading?.systemChargeLimit, (1..<100).contains(systemLimit) else { return nil }
+        // With bypass that limit is ChargeGuard's own: the app lifts it while the activity runs.
+        if config.bypassActive && systemLimit == config.chargeLimit { return nil }
         return CommandResult(ok: false, message: StatusText.systemLimitRejection(activity, systemLimit: systemLimit))
     }
 

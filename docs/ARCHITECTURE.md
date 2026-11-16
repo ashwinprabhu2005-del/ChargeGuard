@@ -61,7 +61,9 @@ Priority order inside `evaluate` (first match wins):
 1. `!config.controlEnabled` → `.systemDefault` (charging on, adapter on, LED system,
    mode `.disabled`). Also clears discharge/topUp holds? NO — topUp/discharge/calibration flags
    are cleared by the `.disableControl` command, not here.
-2. `capabilities.chargingScheme == .none` → mode `.unsupported`, everything enabled.
+2. `!capabilities.supportsChargeLimit` (no charging key AND no adapter key) → mode
+   `.unsupported`, everything enabled. With only the adapter key the limit is held in adapter
+   mode (below).
 3. Calibration active → per-step behaviour (below).
 4. Top Up active → charging enabled, adapter enabled, mode `.topUp` (or `.full` when
    fullyCharged/p>=100). Top Up ends (event `.topUpFinished`) when the adapter goes from plugged →
@@ -91,7 +93,9 @@ Priority order inside `evaluate` (first match wins):
    state is the fallback when it is unknown), and AC-W counts as attached only when > 0.
 8. Heat protection: if `config.heatProtection` and temp >= maxTemperatureC → heatHold = true;
    while heatHold, charging disabled, mode `.heatProtection`; heatHold clears when
-   temp <= maxTemperatureC - 2 (hysteresis). Emit start/end events.
+   temp <= maxTemperatureC - 2 (hysteresis). Emit start/end events. Skipped while Bypass rests at
+   the limit (`LimitRule.bypassRests`): macOS isn't charging then, and the pause would cut the adapter,
+   i.e. run the Mac on the battery for nothing.
 9. Limit logic (L < 100):
    - If automaticDischarge && supportsDischarge && p >= L + 2 → start automatic discharge
      (dischargeActive = true, dischargeIsAutomatic = true), apply rule 5 immediately.
@@ -189,6 +193,70 @@ HelperKit maps ScheduleActionKind → HelperCommand (setLimit uses value, pauseC
 ### Low Power Mode target
 unmanaged → nil; alwaysOff → false; alwaysOn → true; onBatteryOnly → !pluggedIn;
 onBatteryBelowThreshold → !pluggedIn && p <= lowPowerThreshold.
+
+## Adapter mode and Bypass (macOS 26.7 / 27 firmware)
+macOS 27 removed the charging-inhibit keys (`CHTE`, `CHTL`, `CHTM`, `CHTU`, `CHNI`); only the
+adapter-input key `CHIE` is left. Capability detection then reports `ChargingKeyScheme.adapterOnly`
+(`HardwareCapabilities.limitsViaAdapter`) instead of "unsupported".
+
+**Adapter mode** (default there): every hold while plugged in (limit, sailing, pause, heat) cuts
+the adapter input (`OutputPolicy.adapterEnabled`), so the Mac runs on its battery; the sailing
+band is forced on (`max(sailingRange, 4)`, `EvaluationContext.adapterModeMinimumBand`) so the
+adapter does not flip every percent. Not with the lid closed, and always re-enabled before sleep.
+
+**Bypass** (`ChargeConfig.bypassMode`; `bypassActive` = on + charge control on + limit below 100%):
+at the limit macOS's OWN Charge Limit (System Settings › Battery, macOS 26.4+) stops the charge and
+the Mac keeps running on the adapter, so the battery rests.
+- **How the limit is set** (`BatteryKit/MacOSLimit.swift`, driven by the ROOT HELPER from
+  `HelperEngine.updateMacOSLimit`). Settings and the XPC call `setMCLLimit:` only accept 80–95%/100%
+  (lower fails with PowerUI error 4), and `IOPSLimitBatteryLevel*`, the call underneath, needs the
+  Apple-private entitlement `com.apple.private.iokit.soc-limit` even for root. But the limit is kept as
+  an ordinary stored setting, `mclLimitValue` (plus `MCLFeatureState` = 1), in the root-owned preference
+  domain `com.apple.smartcharging.topoffprotection`. PowerUIAgent (a root LaunchDaemon, system domain)
+  reloads it on the Darwin notification `com.apple.smartcharging.defaultschanged` and registers it with
+  powerd WITHOUT the 80% check. The helper writes the value (CFPreferences, as root) and posts the
+  notification, as batt ≥ 0.9 and a Battery Toolkit macOS 27 fork do. Verified on this Mac (M5, macOS
+  27.2.1, firmware 20457.41.3): a stored 79 was listed by `pmset -g battlimit` within seconds and macOS ran
+  the Mac on battery (adapter input ≈ 0.4 W) to get there. Not yet seen: a battery RESTING at a limit
+  below 80% (that test ended while still draining); verify after the first long descent.
+- **Verified, not assumed**: a limit counts as set only when `pmset -g battlimit` lists it
+  (`MacOSLimitPolicy.matches`). Otherwise `MacOSLimitStatus.problem` is reported (helper `lastError`, the
+  Bypass card, `chargeguard status`) and the write is retried every 5 minutes. The status reaches the
+  app/CLI as `HelperStatus.macOSLimit`.
+- **What macOS does**: at the limit it stops charging with the adapter powering the Mac
+  (`NotChargingReason` bit 24, battery current 0). Above the limit it DRAINS: the registered limit carries
+  `chargeSocLimitDrain = 1`, so macOS cuts the adapter input and runs the Mac on battery down to the
+  limit (about 8–9 minutes per percent at ~5 W; 80% → 50% takes a few hours). The engine reports
+  "Lowering to L% (now P%) — macOS runs the Mac on battery…" two or more points above the limit. macOS may
+  also charge to 100% on its own every few weeks (calibration / 21-day full-charge override; no app can
+  stop it); the safety net then takes over. The shown percentage runs about 2 points above the gauge.
+- **No charger visible to macOS**: while ChargeGuard has the adapter input cut (automatic discharge, pause, heat
+  protection) or the cable is out, macOS drops its limit entries (observed about five minutes after a CHIE cut:
+  `pmset -g battlimit` went from `[50 50]` to empty) and takes them up again when the charger is back.
+  `MacOSLimitManager.update(chargerVisible:)` therefore only writes the stored value meanwhile; it never verifies
+  or reports a problem (`MacOSLimitStatus.waitingForCharger`) and sends the reload signal again when the charger
+  returns. The engine derives `chargerVisible` from `state.appliedAdapterEnabled`, `reading.adapterInputDisabled`
+  and `reading.pluggedIn` (which stays true during a CHIE cut). A macOS-led drain keeps the entries registered
+  (verified with 79% on this Mac).
+- **Engine** (`EvaluationContext.nativeHold`, `LimitRule.holdAtLimit`): outcome `chargingEnabled: true,
+  adapterEnabled: true`, mode `.limitReached`. Sailing and the hardware percentage are ignored (macOS
+  decides by the percentage it shows). Pause, discharge, Top Up and calibration behave as before (they
+  still use the adapter), and so does heat protection below the limit. At or above the limit, while macOS
+  holds (`LimitRule.bypassRests`), heat protection is skipped: nothing is charging, and cutting the
+  adapter would only put the Mac on the battery.
+- **Safety net** (`BypassWatch`, `ControllerState.nativeHoldFailed`): ChargeGuard cannot see whether macOS
+  holds the limit. A battery that is still CHARGING at `limit + 2` proves it does not (macOS ignored the
+  setting, an update closed the route); the limit is then held in adapter mode until the battery has come
+  down `adapterModeMinimumBand` points or the adapter is replugged, when macOS gets another chance.
+- **Wanted limit** (`MacOSLimitPolicy.wanted`): the charge limit; 100 while Top Up or calibration run; nil
+  when Bypass ends. The user's own stored limit is remembered once in `macos-limit.json` (support dir) and
+  put back when Bypass ends, on `resetDefaults`, and by `chargeguard restore-defaults --macos-limit` (the
+  uninstaller only: a helper update, restart or stop leaves macOS's limit in place so the battery keeps
+  being held; the installer's `restore-defaults` must not pass the flag). A leftover ChargeGuard 1.2 note
+  (`~/Library/Application Support/ChargeGuard/native-limit.json`, when the app set the limit) is adopted once.
+- `EvaluationContext.systemChargeLimit` and the Top Up / calibration rejection ignore a macOS limit that
+  equals ChargeGuard's own limit while bypass is active (it is ours). Nothing is changed while the Mac
+  sleeps; dry-run only logs.
 
 ## Helper daemon (HelperKit)
 - Runs as root via LaunchDaemon `com.chargeguard.helper` (RunAtLoad, KeepAlive), binary at

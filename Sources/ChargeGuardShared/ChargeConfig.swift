@@ -248,8 +248,16 @@ public struct ChargeConfig: Codable, Equatable, Sendable {
     public var schedules: [ScheduleEntry] = []
     /// Record battery history samples (history.csv).
     public var historyEnabled: Bool = true
+    /// Bypass: on firmware without a charging-inhibit key, let macOS's own Charge Limit hold the
+    /// battery at the limit instead of cutting the adapter input there. The Mac then keeps
+    /// running on the adapter and the battery rests. The helper sets macOS's limit to
+    /// `chargeLimit` (any value below 100%; macOS's own Settings only offers 80–95%).
+    public var bypassMode: Bool = false
 
     public init() {}
+
+    /// Bypass is in effect: macOS holds the battery at the limit (see `bypassMode`).
+    public var bypassActive: Bool { bypassMode && controlEnabled && hasLimit }
 
     /// Effective charge limit (100 means "no limit").
     public var hasLimit: Bool { chargeLimit < 100 }
@@ -274,7 +282,7 @@ public struct ChargeConfig: Codable, Equatable, Sendable {
         case sailingMode, sailingRange, heatProtection, maxTemperatureC
         case sleepBehavior, preventSleepDuringDischarge, preventSleepDuringCalibration, preventSleepDuringTopUp
         case ledMode, ledIndicateChargeLimit, ledBlinkDuringDischarge, ledOffWhileSleeping
-        case lowPowerMode, lowPowerThreshold, schedules, historyEnabled
+        case lowPowerMode, lowPowerThreshold, schedules, historyEnabled, bypassMode
     }
 
     public init(from decoder: Decoder) throws {
@@ -302,6 +310,7 @@ public struct ChargeConfig: Codable, Equatable, Sendable {
         // newer version) must not take every other schedule down with it.
         schedules = (try? c.decodeIfPresent(LossyScheduleList.self, forKey: .schedules))?.entries ?? d.schedules
         historyEnabled = try c.decodeIfPresent(Bool.self, forKey: .historyEnabled) ?? d.historyEnabled
+        bypassMode = try c.decodeIfPresent(Bool.self, forKey: .bypassMode) ?? d.bypassMode
     }
 }
 

@@ -58,6 +58,16 @@ enum StatusText {
         "Limit \(limit)% reached — on battery power, charging resumes at \(lowerBound)%"
     }
 
+    /// Bypass: macOS's own Charge Limit holds the battery, the Mac runs on the adapter.
+    static func bypassHold(limit: Int) -> String {
+        "Limit \(limit)% reached — battery resting, the Mac runs on adapter power"
+    }
+
+    /// Bypass with the battery above the new limit: macOS runs the Mac on battery until it is down there.
+    static func bypassLowering(limit: Int, now percent: Int) -> String {
+        "Lowering to \(limit)% (now \(percent)%) — macOS runs the Mac on battery until it gets there"
+    }
+
     static func discharging(to target: Int, now percent: Int) -> String {
         "Discharging to \(target)% (now \(percent)%)"
     }

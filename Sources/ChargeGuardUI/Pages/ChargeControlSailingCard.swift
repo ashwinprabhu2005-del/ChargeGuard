@@ -48,6 +48,9 @@ struct ChargeControlSailingCard: View {
     }
 
     private var note: String {
+        if model.capabilities.limitsViaAdapter && model.config.bypassActive {
+            return "Sailing doesn’t apply while Bypass is on: macOS holds the battery at the limit and decides when charging resumes."
+        }
         guard on else { return "Sailing mode deactivated." }
         guard model.config.hasLimit else {
             return "Sailing mode applies once you set a charge limit below 100%."

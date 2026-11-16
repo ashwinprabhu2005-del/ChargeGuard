@@ -25,7 +25,7 @@ final class UninstallScriptTests: XCTestCase {
         let calls = box.calls
         XCTAssertFalse(calls.contains("RESTORE-WHILE-LOADED"), "\(calls)")
         let bootout = try XCTUnwrap(calls.firstIndex { $0.hasPrefix("launchctl bootout") })
-        let restore = try XCTUnwrap(calls.firstIndex(of: "cli restore-defaults"))
+        let restore = try XCTUnwrap(calls.firstIndex(of: "cli restore-defaults --macos-limit"))
         XCTAssertLessThan(bootout, restore)
     }
 
@@ -34,7 +34,7 @@ final class UninstallScriptTests: XCTestCase {
         try box.installOldHelper(running: false)
         let result = try box.run(.uninstall)
         XCTAssertEqual(result.status, 0, result.output)
-        XCTAssertTrue(box.calls.contains("cli restore-defaults"))
+        XCTAssertTrue(box.calls.contains("cli restore-defaults --macos-limit"))
         for file in installedFiles { XCTAssertFalse(box.exists(file), file.path) }
     }
 
@@ -74,7 +74,7 @@ final class UninstallScriptTests: XCTestCase {
         let result = try box.run(.uninstall)
         XCTAssertEqual(result.status, 1, result.output)
         for file in installedFiles { XCTAssertTrue(box.exists(file), file.path) }
-        XCTAssertFalse(box.calls.contains("cli restore-defaults"))
+        XCTAssertFalse(box.calls.contains("cli restore-defaults --macos-limit"))
     }
 
     func testFallsBackToTheInstalledCLI() throws {
@@ -82,7 +82,7 @@ final class UninstallScriptTests: XCTestCase {
         try FileManager.default.removeItem(at: box.resources.appendingPathComponent("chargeguard"))
         let result = try box.run(.uninstall)
         XCTAssertEqual(result.status, 0, result.output)
-        XCTAssertTrue(box.calls.contains("cli restore-defaults"))
+        XCTAssertTrue(box.calls.contains("cli restore-defaults --macos-limit"))
     }
 
     func testWithoutAnyRestoreToolNothingIsRemoved() throws {

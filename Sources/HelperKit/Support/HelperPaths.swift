@@ -28,6 +28,8 @@ struct HelperPaths: Equatable, Sendable {
     var healthLogPath: String { supportDirectory + "/health.csv" }
     /// The user's own Low Power Mode settings from before the helper changed them.
     var lowPowerBaselinePath: String { supportDirectory + "/lowpowermode-baseline.json" }
+    /// What ChargeGuard changed in macOS's stored Charge Limit (to put it back).
+    var macOSLimitMemoryPath: String { supportDirectory + "/macos-limit.json" }
     /// launchd sends the helper's stdout/stderr here (see the LaunchDaemon plist).
     var helperLogPath: String { logDirectory + "/helper.log" }
 }

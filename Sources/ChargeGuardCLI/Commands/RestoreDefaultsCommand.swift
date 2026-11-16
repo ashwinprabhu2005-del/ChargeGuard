@@ -1,5 +1,6 @@
 import Foundation
 import ChargeGuardShared
+import BatteryKit
 import SMCKit
 
 /// The SMC operations `DefaultsRestorer` needs. `SMC` provides them; tests use a fake.
@@ -177,14 +178,17 @@ enum RestoreDefaultsCommand {
         root (sudo chargeguard restore-defaults). Keys that are already at their defaults are not
         written, so without root it only reports.
 
-          --check   Only read and report; exit status 1 if charging or the adapter is not at
-                    the default.
+          --check        Only read and report; exit status 1 if charging or the adapter is not
+                         at the default.
+          --macos-limit  Also put macOS's own Charge Limit back to what it was before
+                         ChargeGuard's Bypass changed it (the uninstaller passes this; a helper
+                         update must not, so the limit keeps holding meanwhile).
 
         Exit status: 0 charging and adapter at the defaults (a LED that cannot be reset is only
         a warning), 1 not at the defaults or a write failed, 4 refused (the helper is running,
         or root is needed), 5 the SMC could not be opened.
         """,
-        group: .other, flags: ["check"],
+        group: .other, flags: ["check", "macos-limit"],
         run: run)
 
     struct Report: Encodable {
@@ -192,6 +196,8 @@ enum RestoreDefaultsCommand {
         let checkOnly: Bool
         let wrote: Bool
         let keys: [DefaultsRestorer.KeyResult]
+        /// What happened to macOS's Charge Limit (only with --macos-limit).
+        let macOSLimit: String?
     }
 
     @Sendable static func run(_ inv: Invocation) throws -> ExitCode {
@@ -212,12 +218,19 @@ enum RestoreDefaultsCommand {
         let results = restorer.run()
         let code = DefaultsRestorer.exitCode(for: results, checkOnly: checkOnly)
 
+        // Not part of the exit status: the charging controls decide whether it is safe to remove the helper.
+        var macOSLimit: String?
+        if inv.args.switches.contains("macos-limit"), !checkOnly {
+            macOSLimit = restoreMacOSLimit(isRoot: isRoot)
+        }
+
         if inv.json {
             try Output.json(Report(ok: code == .success, checkOnly: checkOnly,
                                    wrote: results.contains { $0.outcome == .restored },
-                                   keys: results))
+                                   keys: results, macOSLimit: macOSLimit))
         } else {
             render(results, checkOnly: checkOnly)
+            if let macOSLimit { Output.line("  \(macOSLimit)") }
         }
 
         switch code {
@@ -239,6 +252,20 @@ enum RestoreDefaultsCommand {
             }
             throw CLIError.failure("Could not confirm that charging and the adapter input are back at the macOS defaults.")
         }
+    }
+
+    /// Puts macOS's own Charge Limit back to what it was before Bypass changed it. Returns a
+    /// one-line report.
+    static func restoreMacOSLimit(isRoot: Bool) -> String {
+        guard isRoot else { return "macOS Charge Limit: not changed (needs root)" }
+        var lines: [String] = []
+        let manager = MacOSLimitManager(controller: SystemMacOSLimit(),
+                                        memoryPath: CGConstants.supportDirectory + "/macos-limit.json",
+                                        dryRun: false,
+                                        info: { lines.append($0) }, warn: { lines.append("warning: " + $0) })
+        manager.restoreOriginal(reason: "removing ChargeGuard", now: Date(), force: true)
+        if let problem = manager.problem { return "macOS Charge Limit: \(problem)" }
+        return "macOS Charge Limit: " + (lines.last ?? "nothing to put back")
     }
 
     /// Why we think the helper is running, or nil when nothing answers on its socket.

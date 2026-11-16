@@ -46,6 +46,7 @@ enum ConfigFields {
         Field("lowPowerThreshold", \.lowPowerThreshold),
         Field("schedules", \.schedules),
         Field("historyEnabled", \.historyEnabled),
+        Field("bypassMode", \.bypassMode),
     ]
 
     private static let typedByKey: [String: Field] = Dictionary(uniqueKeysWithValues: typed.map { ($0.key, $0) })

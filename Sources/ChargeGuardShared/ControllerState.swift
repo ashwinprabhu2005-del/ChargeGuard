@@ -138,6 +138,10 @@ public struct ControllerState: Codable, Equatable, Sendable {
     public var automaticDischargeSuppressed: Bool = false
     /// Progress supervision of the running discharge / calibration step (nil when idle).
     public var progressWatch: ProgressWatch? = nil
+    /// Bypass safety net: the battery kept charging past the limit although macOS's Charge
+    /// Limit should have held it, so the limit is held by cutting the adapter (adapter mode)
+    /// until the battery has come down a full band, the adapter is replugged, or bypass ends.
+    public var nativeHoldFailed: Bool = false
 
     public init() {}
 
@@ -145,7 +149,7 @@ public struct ControllerState: Codable, Equatable, Sendable {
         case topUpActive, dischargeActive, dischargeIsAutomatic, calibration, lastCalibrationDate
         case sailingHold, heatHold, pauseChargingUntil, appliedChargingEnabled, appliedAdapterEnabled
         case appliedLED, lastChargingToggleAt, wasPluggedIn, lastScheduleFire, appliedLowPowerMode
-        case lastMode, lastLimit, automaticDischargeSuppressed, progressWatch
+        case lastMode, lastLimit, automaticDischargeSuppressed, progressWatch, nativeHoldFailed
     }
 
     public init(from decoder: Decoder) throws {
@@ -169,5 +173,6 @@ public struct ControllerState: Codable, Equatable, Sendable {
         lastLimit = try c.decodeIfPresent(Int.self, forKey: .lastLimit)
         automaticDischargeSuppressed = try c.decodeIfPresent(Bool.self, forKey: .automaticDischargeSuppressed) ?? false
         progressWatch = try? c.decodeIfPresent(ProgressWatch.self, forKey: .progressWatch)
+        nativeHoldFailed = try c.decodeIfPresent(Bool.self, forKey: .nativeHoldFailed) ?? false
     }
 }

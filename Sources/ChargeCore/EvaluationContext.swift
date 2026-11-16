@@ -46,19 +46,31 @@ struct EvaluationContext {
     let previousMode: ControlMode?
     let previousLimit: Int?
 
+    /// Bypass is holding the limit: macOS's own Charge Limit stops the charge at the limit and
+    /// the Mac keeps running on the adapter, so ChargeGuard leaves the adapter alone. False in
+    /// bypass's fallback (see `ControllerState.nativeHoldFailed`), where the adapter is cut.
+    let nativeHold: Bool
+
     /// Smallest hysteresis (percentage points below the limit) used in adapter mode.
     static let adapterModeMinimumBand = 4
 
     init(config rawConfig: ChargeConfig, state: ControllerState, reading: BatteryReading,
          capabilities: HardwareCapabilities, now: Date) {
         var config = rawConfig.validated()
-        if capabilities.limitsViaAdapter && config.hasLimit {
+        let nativeHold = capabilities.limitsViaAdapter && config.bypassActive && !state.nativeHoldFailed
+        if nativeHold {
+            // macOS holds the battery at the limit, by the percentage macOS shows: no band to
+            // drift in, and nothing for sailing or the hardware percentage to change.
+            config.sailingMode = false
+            config.useHardwarePercentage = false
+        } else if capabilities.limitsViaAdapter && config.hasLimit {
             // No charging key: the limit is held by cutting the adapter input. Without a band
             // the adapter would flip on and off with every 1% of drift, so the sailing logic
             // (hold at the limit, resume `band` points lower) is always on in this mode.
             config.sailingMode = true
             config.sailingRange = max(config.sailingRange, Self.adapterModeMinimumBand)
         }
+        self.nativeHold = nativeHold
         self.config = config
         self.reading = reading
         self.capabilities = capabilities
@@ -83,7 +95,10 @@ struct EvaluationContext {
         previousLimit = state.lastLimit
 
         lidClosed = reading.lidClosed == true
-        systemChargeLimit = reading.systemChargeLimit.flatMap { (1..<100).contains($0) ? $0 : nil }
+        let reportedLimit = reading.systemChargeLimit.flatMap { (1..<100).contains($0) ? $0 : nil }
+        // With bypass the macOS Charge Limit is ChargeGuard's own (the app sets it to the limit
+        // and lifts it for Top Up and calibration): not someone else's cap to warn about.
+        systemChargeLimit = config.bypassActive && reportedLimit == config.chargeLimit ? nil : reportedLimit
     }
 
     /// The adapter went from plugged in to unplugged since the last trusted evaluation.

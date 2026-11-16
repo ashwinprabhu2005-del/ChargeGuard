@@ -11,7 +11,8 @@ import ChargeGuardShared
 ///  6. pause                   → charging off until the pause ends
 ///  7. on battery              → charging held off at/above the limit (adapter may be
 ///                                connected while the Mac sleeps), otherwise allowed
-///  8. heat protection         → charging off while hot (with hysteresis)
+///  8. heat protection         → charging off while hot (with hysteresis); not while Bypass
+///                                rests at the limit (nothing is charging, the adapter stays on)
 ///  9. limit / sailing / automatic discharge / debounce
 /// 10. limit 100%              → plain charging
 enum DecisionEngine {
@@ -56,8 +57,10 @@ enum DecisionEngine {
             return Outcome(chargingEnabled: !holds, mode: .onBattery, message: StatusText.onBattery, led: .holding)
         }
 
-        // 8.
-        if HeatRule.holdsCharging(ctx, state: &state, events: &events) {
+        // 8. Not while Bypass rests at the limit: macOS isn't charging then, so there is nothing to
+        //    pause, and pausing would cut the adapter (the Mac would run on the battery for nothing).
+        if !LimitRule.bypassRests(ctx, state: state),
+           HeatRule.holdsCharging(ctx, state: &state, events: &events) {
             return Outcome(chargingEnabled: false, mode: .heatProtection,
                            message: StatusText.batteryHot(ctx.reading.temperatureC), led: .holding)
         }

@@ -21,6 +21,9 @@ public struct ChargeControlPage: View {
                 CGSection("Charge Limit", symbol: "target",
                           help: "Lithium-ion batteries age fastest when kept full. Holding the charge lower — 80% is a good everyday value — noticeably slows that wear.") {
                     ChargeControlLimitCard(model: model)
+                    if model.capabilities.limitsViaAdapter {
+                        ChargeControlBypassCard(model: model)
+                    }
                 }
 
                 CGSection("Charging Behavior", symbol: "slider.horizontal.3") {

@@ -4,7 +4,7 @@ import ChargeGuardShared
 /// Commands that edit the helper configuration (getStatus → modify config → setConfig).
 /// Run without arguments, each prints the current value instead.
 enum SettingCommands {
-    static let all: [Command] = [sailing, heat, autoDischarge, sleep, led, lowPower]
+    static let all: [Command] = [sailing, bypass, heat, autoDischarge, sleep, led, lowPower]
 
     // MARK: Sailing
 
@@ -34,6 +34,46 @@ enum SettingCommands {
             return try ControlCommands.finish(inv, status, on
                 ? "Sailing mode on — after reaching \(config.chargeLimit)%, charging resumes at \(config.sailingLowerBound)%."
                 : "Sailing mode off.")
+        })
+
+    // MARK: Bypass
+
+    static let bypass = Command(
+        name: "bypass",
+        synopsis: "bypass [on|off]",
+        summary: "Let the battery rest at the limit on adapter power (macOS Charge Limit)",
+        details: """
+        Instead of switching the Mac to battery power at the limit, macOS's own Charge Limit
+        holds the battery there and the Mac keeps running on the adapter. The helper sets
+        macOS's limit to your charge limit (any value from 20 to 99%; System Settings itself
+        only offers 80–95%) and puts your previous macOS setting back when bypass is turned off.
+        When the battery is above the new limit, macOS runs the Mac on battery until it is
+        down there (a few hours from 80% to 50%). Only applies to Macs whose firmware has no
+        charging-inhibit key. Example: chargeguard bypass on
+        """,
+        group: .settings, arguments: 0...1, mutates: true,
+        run: { inv in
+            guard let state = inv.positional(0) else {
+                return try show(inv) { "Bypass: \(StatusRenderer.bypassText($0))" }
+            }
+            let on = try ArgumentValue.onOff(state, name: "Bypass", command: "bypass")
+            if on {
+                let current = try inv.session.status()
+                if !current.capabilities.limitsViaAdapter {
+                    throw CLIError.rejected("Bypass isn't needed on this Mac: its charge limit already keeps the adapter powering the Mac while the battery rests.")
+                }
+                guard current.macOSLimit?.supported == true else {
+                    throw CLIError.rejected(current.macOSLimit == nil
+                        ? "The helper is older than this tool and can't set macOS's Charge Limit. Update the helper from the ChargeGuard app (Settings)."
+                        : "macOS's Charge Limit isn't available on this Mac (it needs macOS 26.4 or later).")
+                }
+            }
+            let status = try inv.session.updateConfig { $0.bypassMode = on }
+            let limit = status.config.chargeLimit
+            return try ControlCommands.finish(inv, status, on
+                ? "Bypass on — macOS will hold the battery at \(limit)% and the Mac runs on the adapter."
+                    + (status.config.hasLimit ? "" : " (Your limit is 100%, so there is nothing to hold yet.)")
+                : "Bypass off — the limit is held by switching to battery power again.")
         })
 
     // MARK: Heat protection

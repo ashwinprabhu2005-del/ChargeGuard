@@ -138,7 +138,7 @@ if [[ -z "$RESTORE_TOOL" ]]; then
 else
     info "Resetting the charging controls to the macOS defaults…"
     set +e
-    "$RESTORE_TOOL" restore-defaults | sed 's/^/  /'
+    "$RESTORE_TOOL" restore-defaults --macos-limit | sed 's/^/  /'
     rc=${PIPESTATUS[0]}
     set -e
     if [[ $rc -eq 0 ]]; then

@@ -1,6 +1,7 @@
 import Foundation
 import ChargeCore
 import ChargeGuardShared
+import BatteryKit
 
 /// The control loop. Owns config/state and is the only component that changes hardware.
 ///
@@ -42,6 +43,8 @@ final class HelperEngine: HelperRequestHandling {
     let persistence: HelperPersistence
     let actuator: HardwareActuator
     let lowPower: LowPowerModeManager
+    /// macOS's own Charge Limit, set for Bypass.
+    let macOSLimit: MacOSLimitManager
     var logger: HelperLogger { env.logger }
 
     private let queueKey = DispatchSpecificKey<UInt8>()
@@ -91,6 +94,12 @@ final class HelperEngine: HelperRequestHandling {
         lowPower = LowPowerModeManager(controller: environment.lowPowerMode, dryRun: environment.dryRun,
                                        logger: environment.logger,
                                        baselinePath: persistence.paths.lowPowerBaselinePath)
+        macOSLimit = MacOSLimitManager(controller: environment.macOSLimit,
+                                       memoryPath: persistence.paths.macOSLimitMemoryPath,
+                                       dryRun: environment.dryRun,
+                                       info: { environment.logger.info($0) },
+                                       warn: { environment.logger.warn($0) },
+                                       findLegacy: environment.legacyLimitMemory)
         self.config = config.validated()
         self.state = state
         lastSavedState = state
@@ -259,6 +268,8 @@ final class HelperEngine: HelperRequestHandling {
                                      attributeExternalChanges: !sleepSafe)
         updateError(.hardware, outcome.errorSummary)
         updateError(.conflict, actuator.conflictWarning(now: now))
+        // A sleeping Mac is not supervised, and macOS keeps enforcing the limit it was given.
+        if !sleepSafe { updateMacOSLimit(now: now, capabilities: caps, reading: reading) }
         updateProgressNotice(decision.events, now: now)
         updatePowerAssertion(for: decision)
         lowPower.update(config: config, reading: reading, policy: env.policy, state: &state, now: now)
@@ -274,6 +285,18 @@ final class HelperEngine: HelperRequestHandling {
         lastDecision = decision
         lastSnapshot = snapshot
         rebuildStatus(now: now)
+    }
+
+    /// Bypass: brings macOS's own Charge Limit in line with ChargeGuard's limit (and puts the
+    /// user's own limit back when Bypass ends).
+    private func updateMacOSLimit(now: Date, capabilities: HardwareCapabilities, reading: BatteryReading?) {
+        let wanted = MacOSLimitPolicy.wanted(config: config, state: state, capabilities: capabilities)
+        // macOS only sees a charger while the cable is in and ChargeGuard has not cut the adapter
+        // input (discharge, pause, heat protection); without one it drops its limit.
+        let inputCut = state.appliedAdapterEnabled == false || reading?.adapterInputDisabled == true
+        let chargerVisible = !inputCut && (reading?.pluggedIn ?? true)
+        macOSLimit.update(wanted: wanted, chargerVisible: chargerVisible, now: now)
+        updateError(.macOSLimit, macOSLimit.problem)
     }
 
     /// While asleep or in a dark wake: switches back to `.awake` (returning true, so the
@@ -393,6 +416,7 @@ final class HelperEngine: HelperRequestHandling {
             lowPowerModeEnabled: lowPower.currentState,
             reading: lastSnapshot.flatMap { $0.hasBattery ? $0.reading : nil },
             lastError: errors.summary,
+            macOSLimit: macOSLimit.status,
             startedAt: startedAt,
             updatedAt: now)
     }

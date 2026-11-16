@@ -215,6 +215,24 @@ extension AppModel {
         conflictPlistDate = installed ? Date(timeIntervalSince1970: 1_700_000_000) : nil
     }
 
+    /// Preview models only: a Mac whose firmware has no charging-inhibit key (adapter mode),
+    /// with Bypass on or off and macOS's Charge Limit available (or not).
+    public func setPreviewAdapterMode(bypass: Bool, limit: Int, macOSLimitAvailable: Bool = true) {
+        guard isPreview else { return }
+        capabilities.chargingScheme = .adapterOnly
+        config.bypassMode = bypass
+        config.chargeLimit = limit
+        guard var status = helperStatus else { return }
+        status.capabilities.chargingScheme = .adapterOnly
+        status.config.bypassMode = bypass
+        status.config.chargeLimit = limit
+        status.macOSLimit = macOSLimitAvailable
+            ? MacOSLimitStatus(supported: true, wanted: bypass ? limit : nil, active: bypass ? [limit, limit] : [],
+                               verified: bypass, managed: bypass, originalLimit: bypass ? 100 : nil)
+            : MacOSLimitStatus(supported: false)
+        helperStatus = status
+    }
+
     /// Preview models only: style `lastError` as a refusal ("Not now") or a failure.
     public func setPreviewErrorIsRefusal(_ refusal: Bool) {
         guard isPreview else { return }
@@ -240,6 +258,8 @@ extension AppModel {
     /// calibration are refused. nil when it is 100%, unknown or the helper is not connected.
     var systemChargeLimitBelowFull: Int? {
         guard let limit = helperStatus?.reading?.systemChargeLimit, limit < 100 else { return nil }
+        // With Bypass that limit is ChargeGuard's own (kept in step with its limit).
+        if let config = helperStatus?.config, config.bypassActive, limit == config.chargeLimit { return nil }
         return limit
     }
 

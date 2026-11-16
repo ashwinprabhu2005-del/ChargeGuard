@@ -134,6 +134,18 @@ MainActor.assumeIsolated {
                    size: NSSize(width: 980, height: 1000), appearance: appearance,
                    to: outDir.appendingPathComponent("page-settings-systemlimit-\(tag).png"))
         }
+        // Charge Control on a Mac without a charging key: Bypass on / off / lowering to a new limit / unavailable.
+        for (variant, bypass, percent, limit, available) in [("bypass-on", true, 80, 80, true), ("bypass-off", false, 80, 80, true),
+                                                              ("bypass-lowering", true, 80, 50, true),
+                                                              ("bypass-unavailable", false, 80, 80, false)] {
+            let name = "page-chargecontrol-\(variant)-\(tag)"
+            guard wanted(name) else { continue }
+            let model = AppModel.preview(mode: .limitReached, percent: percent, limit: limit)
+            model.setPreviewAdapterMode(bypass: bypass, limit: limit, macOSLimitAvailable: available)
+            render(PageView(page: .chargeControl, model: model).environment(\.colorScheme, appearance == .darkAqua ? .dark : .light),
+                   size: NSSize(width: 980, height: 1500), appearance: appearance,
+                   to: outDir.appendingPathComponent(name + ".png"))
+        }
         if wanted("sheet-schedule-\(tag)") {
             let entry = ScheduleEntry(weekdays: [2, 3, 4, 5, 6], hour: 7, minute: 30, action: .setLimit, value: 90,
                                       name: "Before work")

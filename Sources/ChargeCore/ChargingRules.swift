@@ -129,6 +129,8 @@ enum LimitRule {
 
         guard config.hasLimit else { return noLimit(ctx, state: &state) }
 
+        BypassWatch.update(ctx, state: &state)
+
         if startsAutomaticDischarge(ctx, state: state) {
             state.dischargeActive = true
             state.dischargeIsAutomatic = true
@@ -139,7 +141,7 @@ enum LimitRule {
         if percent >= limit {
             if config.sailingMode { state.sailingHold = true }
             if reportsLimitReached(ctx, events: events) { events.append(.limitReached(limit)) }
-            return holdAtLimit(limit, ctx)
+            return holdAtLimit(limit, ctx, state: state)
         }
 
         if config.sailingMode && state.sailingHold && percent > config.sailingLowerBound {
@@ -152,7 +154,7 @@ enum LimitRule {
         if debounceHoldsChargingOff(ctx, state: state) {
             // The percentage dipped right after charging stopped at the limit (gauge noise):
             // keep holding instead of flapping the charger on and off.
-            return holdAtLimit(limit, ctx)
+            return holdAtLimit(limit, ctx, state: state)
         }
 
         state.sailingHold = false
@@ -192,7 +194,24 @@ enum LimitRule {
         return config.sailingMode && state.sailingHold && ctx.percent > config.sailingLowerBound
     }
 
-    private static func holdAtLimit(_ limit: Int, _ ctx: EvaluationContext) -> Outcome {
+    /// Bypass at (or above) the limit: macOS holds the battery and the adapter powers the Mac.
+    /// Nothing is being charged then, so there is nothing for heat protection to pause — and
+    /// pausing would cut the adapter, which runs the Mac on the battery for no benefit.
+    static func bypassRests(_ ctx: EvaluationContext, state: ControllerState) -> Bool {
+        ctx.config.hasLimit && ctx.nativeHold && !state.nativeHoldFailed && ctx.percent >= ctx.limit
+    }
+
+    private static func holdAtLimit(_ limit: Int, _ ctx: EvaluationContext, state: ControllerState) -> Outcome {
+        if ctx.nativeHold && !state.nativeHoldFailed {
+            // Bypass: macOS's Charge Limit stops the charge here. Nothing is inhibited and the
+            // adapter stays on, so the Mac runs on it while the battery rests.
+            // Two or more points above the limit macOS is still bringing the battery down (the
+            // Mac runs on battery meanwhile); one point is the normal overshoot of a hold.
+            let message = ctx.percent >= limit + 2
+                ? StatusText.bypassLowering(limit: limit, now: ctx.percent)
+                : StatusText.bypassHold(limit: limit)
+            return Outcome(chargingEnabled: true, mode: .limitReached, message: message, led: .holding)
+        }
         let message = ctx.capabilities.limitsViaAdapter
             ? StatusText.adapterHold(limit: limit, resumesAt: ctx.config.sailingLowerBound)
             : StatusText.limitReached(limit)
@@ -240,5 +259,30 @@ enum LimitRule {
         let elapsed = ctx.now.timeIntervalSince(toggledAt)
         // A toggle "in the future" means the clock moved backwards; never let that block.
         return elapsed >= 0 && elapsed < ChargeController.chargingToggleDebounce
+    }
+}
+
+
+/// Safety net of bypass. ChargeGuard only asks macOS to hold the limit (the app sets macOS's
+/// Charge Limit); it cannot see whether that works. A battery that is still charging
+/// `overshoot` points above the limit proves it doesn't (the app isn't running, macOS ignored
+/// the request, the setting was changed). The limit is then held the old way, by cutting the
+/// adapter, until the battery has come down a full band and macOS gets another chance.
+enum BypassWatch {
+    /// Points above the limit at which a battery that is still charging counts as not held.
+    static let overshoot = 2
+
+    static func update(_ ctx: EvaluationContext, state: inout ControllerState) {
+        guard ctx.capabilities.limitsViaAdapter, ctx.config.bypassActive else {
+            state.nativeHoldFailed = false
+            return
+        }
+        if state.nativeHoldFailed {
+            if ctx.percent <= ctx.limit - EvaluationContext.adapterModeMinimumBand || ctx.plugStateChanged {
+                state.nativeHoldFailed = false
+            }
+        } else if ctx.percent >= ctx.limit + overshoot && ctx.reading.isCharging {
+            state.nativeHoldFailed = true
+        }
     }
 }
