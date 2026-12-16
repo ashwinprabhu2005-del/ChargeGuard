@@ -77,9 +77,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             model.showOnboarding = true
         } else if model.consumePendingWindowRequest() {
             windows.show(page: model.selectedPage)
-        } else if model.prefs.showDockIcon && !background {
-            // A regular (Dock) app is expected to show a window when the user opens it;
-            // at login it stays quietly in the menu bar.
+        } else if !background {
+            // Opening the app (Spotlight, Finder, Dock) shows its window, with or without a
+            // Dock icon; at login it stays quietly in the menu bar.
             windows.show()
         }
 
