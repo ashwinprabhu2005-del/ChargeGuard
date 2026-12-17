@@ -23,6 +23,7 @@ public struct ChargeControlPage: View {
                     ChargeControlLimitCard(model: model)
                     if model.capabilities.limitsViaAdapter {
                         ChargeControlBypassCard(model: model)
+                        ChargeControlFullChargeCard(model: model)
                     }
                 }
 

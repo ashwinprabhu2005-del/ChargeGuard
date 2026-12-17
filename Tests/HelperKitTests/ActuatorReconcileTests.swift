@@ -108,7 +108,7 @@ final class ActuatorReconcileTests: XCTestCase {
         XCTAssertTrue(actuator.conflicts.isContested(.charging, now: t0.addingTimeInterval(30)))
         let warning = actuator.conflictWarning(now: t0.addingTimeInterval(30)) ?? ""
         XCTAssertTrue(warning.contains("keeps changing"), warning)
-        XCTAssertTrue(warning.contains("AlDente's helper is installed"), warning)
+        XCTAssertTrue(warning.contains("AlDente is running"), warning)
 
         hardware.clearWrites()
         hardware.charging = true
@@ -171,6 +171,113 @@ final class ActuatorReconcileTests: XCTestCase {
         let backedOff = apply(decision(charging: false), at: 30)
         XCTAssertEqual(hardware.writes, [])
         XCTAssertEqual(backedOff.deferred, ["charging"])
+    }
+
+    // MARK: Adapter unplugged or just plugged in
+
+    /// The SMC reports the adapter input as it likes while the cable is out or was just moved
+    /// (observed on a Mac17,2: CHIE read "off" after an unplug and the app blamed AlDente for ten
+    /// minutes). That is no other program's change.
+    func testAdapterInputReadingOffWhileUnpluggedIsNotAnotherProgramsChange() {
+        apply(decision(), force: true)
+        hardware.clearWrites()
+        hardware.adapter = false
+        let outcome = actuator.apply(decision(), to: &state, force: false, now: t0.addingTimeInterval(10),
+                                     adapterSettled: false)
+        XCTAssertEqual(outcome.externalChanges, [])
+        XCTAssertTrue(outcome.errors.isEmpty, "\(outcome.errors)")
+        XCTAssertNil(actuator.conflictWarning(now: t0.addingTimeInterval(10)), "no 'another program' banner")
+        XCTAssertEqual(hardware.writes, [.adapter(true)], "the input is still switched back on")
+        XCTAssertFalse(logs.contains("external change detected"))
+    }
+
+    func testAnAdapterWriteThatReadsBackOffWhileUnpluggedIsNotAFailedWrite() {
+        hardware.adapterWriteIgnored = true
+        hardware.adapter = false
+        let outcome = actuator.apply(decision(), to: &state, force: true, now: t0, adapterSettled: false)
+        XCTAssertEqual(outcome.mismatches, [])
+        XCTAssertTrue(outcome.errors.isEmpty, "\(outcome.errors)")
+        XCTAssertNil(actuator.conflictWarning(now: t0))
+        XCTAssertNil(state.appliedAdapterEnabled, "unknown, so it is written and read again on the next pass")
+        XCTAssertFalse(logs.contains("read-back mismatch"))
+
+        // Once the adapter has settled the same read-back is a real problem again, if it stays.
+        let first = actuator.apply(decision(), to: &state, force: false, now: t0.addingTimeInterval(60),
+                                   adapterSettled: true)
+        XCTAssertEqual(first.mismatches, ["adapter"])
+        XCTAssertTrue(first.errors.isEmpty, "one moment is only logged: \(first.errors)")
+        let later = actuator.apply(decision(), to: &state, force: false, now: t0.addingTimeInterval(70),
+                                   adapterSettled: true)
+        XCTAssertTrue(later.errorSummary?.contains("reads off after writing on") ?? false, later.errorSummary ?? "")
+    }
+
+    // MARK: A charger being moved (no other battery tool running)
+
+    /// Seen on a Mac17,2: about a second after plugging in, CHIE read "off" once and the write
+    /// didn't read back; a second later all was well. The app showed two errors naming AlDente.
+    func testOneMomentOfTheAdapterReadingOffIsNotReported() {
+        apply(decision(), force: true)
+        hardware.adapter = false
+        hardware.adapterWriteIgnored = true
+        let glitch = apply(decision(), at: 10)
+        XCTAssertEqual(glitch.externalChanges, ["adapter"])
+        XCTAssertEqual(glitch.mismatches, ["adapter"])
+        XCTAssertTrue(glitch.errors.isEmpty, "\(glitch.errors)")
+        XCTAssertNil(actuator.conflictWarning(now: t0.addingTimeInterval(10)))
+        XCTAssertFalse(logs.contains("external change detected"))
+        XCTAssertFalse(logs.contains("read-back mismatch"))
+        // The same moment, evaluated again at once: still one occasion.
+        let again = apply(decision(), at: 10.006)
+        XCTAssertTrue(again.errors.isEmpty, "\(again.errors)")
+
+        hardware.adapterWriteIgnored = false
+        let recovered = apply(decision(), at: 11)
+        XCTAssertTrue(recovered.errors.isEmpty)
+        XCTAssertTrue(hardware.adapter)
+        XCTAssertEqual(state.appliedAdapterEnabled, true)
+        XCTAssertNil(actuator.conflictWarning(now: t0.addingTimeInterval(11)))
+        XCTAssertFalse(actuator.conflicts.isContested(.adapter, now: t0.addingTimeInterval(11)),
+                       "a burst must not postpone the user's next discharge")
+
+        // A later moment starts its own timing.
+        hardware.adapter = false
+        hardware.adapterWriteIgnored = true
+        XCTAssertTrue(apply(decision(), at: 120).errors.isEmpty)
+    }
+
+    func testAnAdapterInputThatKeepsSwitchingOffIsReportedWithoutNamingAnyTool() {
+        apply(decision(), force: true)
+        for tick in 1...2 {
+            hardware.adapter = false
+            apply(decision(), at: Double(tick) * 20)
+        }
+        XCTAssertNil(actuator.conflictWarning(now: t0.addingTimeInterval(40)), "twice can be two replugs")
+        hardware.adapter = false
+        apply(decision(), at: 60)
+        let warning = actuator.conflictWarning(now: t0.addingTimeInterval(60)) ?? ""
+        XCTAssertTrue(warning.contains("adapter input (CHIE)"), warning)
+        XCTAssertTrue(warning.contains("loose or faulty charger"), warning)
+        XCTAssertFalse(warning.contains("AlDente"), warning)
+        XCTAssertTrue(logs.contains("external change detected"))
+    }
+
+    func testASettledAdapterStillAttributesAnotherToolsChange() {
+        actuator = makeActuator(tool: "AlDente")
+        apply(decision(), force: true)
+        hardware.adapter = false
+        let outcome = actuator.apply(decision(), to: &state, force: false, now: t0.addingTimeInterval(10),
+                                     adapterSettled: true)
+        XCTAssertEqual(outcome.externalChanges, ["adapter"])
+        XCTAssertNotNil(actuator.conflictWarning(now: t0.addingTimeInterval(10)))
+    }
+
+    /// Only the adapter input is affected: the charging key is another tool's business whenever it changes.
+    func testTheChargingKeyIsStillAttributedWhileTheAdapterSettles() {
+        apply(decision(charging: false), force: true)
+        hardware.charging = true
+        let outcome = actuator.apply(decision(charging: false), to: &state, force: false,
+                                     now: t0.addingTimeInterval(10), adapterSettled: false)
+        XCTAssertEqual(outcome.externalChanges, ["charging"])
     }
 
     // MARK: MagSafe LED

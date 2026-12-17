@@ -112,6 +112,9 @@ public struct PopoverView: View {
         if model.isDischargeActive { return "Discharging to \(model.dischargeTarget)%, then holding there" }
         if model.isChargingPaused { return "Charging paused — your \(limit)% limit applies when it resumes" }
         if limit >= 100 { return "No limit — the battery charges to 100%" }
+        if model.bypassInForce && model.macOSChargingToFull {
+            return "macOS is recalibrating — your \(limit)% limit returns afterwards"
+        }
         return "Charging stops at \(limit)%"
     }
 
@@ -161,24 +164,34 @@ public struct PopoverView: View {
     // MARK: Status
 
     private var statusLine: some View {
-        HStack(spacing: 8) {
-            ShellModeDot(color: CGTheme.color(for: model.mode))
-            Text(model.statusMessage)
-                .font(.system(size: 12.5, weight: .medium))
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
-            if model.helperStatus?.dryRun == true {
-                Text("TEST MODE")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.orange)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Capsule().fill(Color.orange.opacity(0.15)))
-                    .help("The helper runs in dry-run mode: decisions are logged but not applied")
-            } else if let until = model.helperStatus?.state.pauseChargingUntil, until > Date() {
-                Button("Resume") { model.perform(.resumeCharging) }
-                    .controlSize(.small)
-                    .help("Paused until \(ShellFormat.time(until))")
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                ShellModeDot(color: CGTheme.color(for: model.mode))
+                Text(model.statusMessage)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                if model.helperStatus?.dryRun == true {
+                    Text("TEST MODE")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(Color.orange.opacity(0.15)))
+                        .help("The helper runs in dry-run mode: decisions are logged but not applied")
+                } else if let until = model.helperStatus?.state.pauseChargingUntil, until > Date() {
+                    Button("Resume") { model.perform(.resumeCharging) }
+                        .controlSize(.small)
+                        .help("Paused until \(ShellFormat.time(until))")
+                }
+            }
+            if let note = model.powerNote {
+                Text(note.text)
+                    .font(.system(size: 11))
+                    .foregroundStyle(note.kind == .weakAdapter ? Color.orange : Color.secondary)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 16)
             }
         }
     }
@@ -207,7 +220,7 @@ public struct PopoverView: View {
             PopoverMetric(symbol: batterySymbol, value: "\(model.displayPercent)%",
                           caption: prefs.showHardwarePercentage ? "Hardware" : "Battery",
                           tint: CGTheme.color(for: model.mode))
-            PopoverMetric(symbol: "clock", value: ShellFormat.remainingMinutes(model).map(ShellFormat.duration) ?? "—",
+            PopoverMetric(symbol: "clock", value: ShellFormat.remainingMinutes(model).map(ShellFormat.compactDuration) ?? "—",
                           caption: ShellFormat.timeCaption(model))
             PopoverMetric(symbol: battery.batteryPowerW >= 0 ? "arrow.down.to.line" : "arrow.up.to.line",
                           value: ShellFormat.signedWatts(battery.batteryPowerW),

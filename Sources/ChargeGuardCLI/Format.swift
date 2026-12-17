@@ -127,10 +127,15 @@ enum Format {
     }
 
     /// One-line hardware summary, e.g. "Mac17,2 · charge limit via CHTE · discharge via CHIE · MagSafe LED".
-    static func capabilities(_ caps: HardwareCapabilities) -> String {
+    /// - Parameter bypass: Bypass holds the limit, whatever the firmware's keys would do.
+    static func capabilities(_ caps: HardwareCapabilities, bypass: Bool = false) -> String {
         var parts: [String] = []
         if !caps.modelIdentifier.isEmpty { parts.append(caps.modelIdentifier) }
-        parts.append(caps.supportsChargeLimit ? "charge limit via \(chargingScheme(caps.chargingScheme))" : "no charge-limit keys")
+        if bypass, caps.limitsViaAdapter {
+            parts.append("charge limit via macOS (Bypass)")
+        } else {
+            parts.append(caps.supportsChargeLimit ? "charge limit via \(chargingScheme(caps.chargingScheme))" : "no charge-limit keys")
+        }
         parts.append(caps.supportsDischarge ? "discharge via \(adapterScheme(caps.adapterScheme))" : "no discharge key")
         parts.append(caps.hasMagSafeLED ? "MagSafe LED" : "no MagSafe LED")
         if !caps.isAppleSilicon { parts.append("Intel") }

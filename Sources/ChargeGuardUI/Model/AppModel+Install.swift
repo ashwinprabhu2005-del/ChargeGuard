@@ -226,31 +226,16 @@ extension AppModel {
     nonisolated static func detectConflict() -> ConflictScan {
         var scan = ConflictScan()
         let fm = FileManager.default
-        for path in [CGConstants.alDenteHelperPlist, CGConstants.alDenteHelperPlistFree] where fm.fileExists(atPath: path) {
+        // Helper files left behind by a removed AlDente don't count (see `ConflictingTool`).
+        if ConflictingTool.isInstalled() {
             scan.installed = true
-            let date = (try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date
-            if let date, date > (scan.plistDate ?? .distantPast) { scan.plistDate = date }
+            for path in [CGConstants.alDenteHelperPlist, CGConstants.alDenteHelperPlistFree] where fm.fileExists(atPath: path) {
+                let date = (try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+                if let date, date > (scan.plistDate ?? .distantPast) { scan.plistDate = date }
+            }
         }
-        scan.running = isConflictingProcessRunning()
+        scan.running = ConflictingTool.isRunning()
         return scan
-    }
-
-    /// The other tool's app or its root helper is running (process paths are readable for
-    /// every process; nothing is signalled or changed).
-    nonisolated static func isConflictingProcessRunning() -> Bool {
-        let capacity = proc_listallpids(nil, 0)
-        guard capacity > 0 else { return false }
-        var pids = [Int32](repeating: 0, count: Int(capacity) + 64)
-        let count = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
-        guard count > 0 else { return false }
-        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        for pid in pids.prefix(Int(count)) where pid > 0 {
-            let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
-            guard length > 0 else { continue }
-            let path = String(cString: buffer).lowercased()
-            if path.contains("aldente") { return true }
-        }
-        return false
     }
 
     /// Kept for callers that only need a yes/no answer.

@@ -357,3 +357,21 @@ final class FakeMacOSLimit: MacOSLimitControlling {
 
     func activeLimits() -> [Int]? { active }
 }
+
+/// A fake of the stored stand-in dates for macOS's battery check.
+final class FakeGaugeCheck: GaugeCheckControlling {
+    var storedValue = false
+    var boot: Date? = Date(timeIntervalSince1970: 1_799_000_000)
+    var error: Error?
+    private(set) var writes: [Bool] = []
+
+    func isStored() -> Bool { storedValue }
+
+    func setStored(_ stored: Bool) throws {
+        if let error { throw error }
+        storedValue = stored
+        writes.append(stored)
+    }
+
+    func bootDate() -> Date? { boot }
+}

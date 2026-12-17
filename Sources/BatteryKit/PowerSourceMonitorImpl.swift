@@ -20,6 +20,7 @@ final class PowerSourceMonitorImpl: @unchecked Sendable {
         kIOPSNotifyAttach,                         // ".attach": a power source attached/detached
         "com.apple.system.powersources.percent",   // percentage changed
         kIOPSNotifyTimeRemaining,                  // ".timeremaining": time estimate changed
+        ChargeToFullOverride.notification,         // macOS starts or stops charging to full
     ]
 
     private let queue: DispatchQueue

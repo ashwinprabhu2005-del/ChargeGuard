@@ -111,6 +111,8 @@ public final class AppModel {
     var conflictingToolRunning: Bool = false
     /// Modification date of the detected AlDente helper plist (keys the dismissal).
     var conflictPlistDate: Date?
+    /// When "Re-apply" last worked, for the few seconds its buttons say so.
+    var reapplyConfirmedAt: Date?
     /// What macOS allows for ChargeGuard's notifications.
     var notificationAuthorization: NotificationAuthorization = .unknown
     /// Daily battery-health log written by the helper (health.csv), oldest first.

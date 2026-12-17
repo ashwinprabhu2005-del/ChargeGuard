@@ -235,6 +235,7 @@ extension AppModel {
                 if let status = response.status {
                     self.applyHelperStatus(status, requestGeneration: generation)
                 }
+                if command == .reapply { self.confirmReapply() }
             } catch HelperClientError.notInstalled {
                 if mirroredKeys.isEmpty {
                     self.reportError("Install the ChargeGuard helper to use “\(Self.title(for: command))”.")
@@ -248,6 +249,20 @@ extension AppModel {
                 self.reportError((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             }
             await self.refreshImpl()
+        }
+    }
+
+    /// How long the "Re-apply" buttons confirm that it worked.
+    static let reapplyConfirmationSeconds: Double = 4
+
+    /// Re-applying changes nothing to see when all is well, so the button says that it happened.
+    func confirmReapply() {
+        let stamp = Date()
+        reapplyConfirmedAt = stamp
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Self.reapplyConfirmationSeconds * 1_000_000_000))
+            guard let self, self.reapplyConfirmedAt == stamp else { return }
+            self.reapplyConfirmedAt = nil
         }
     }
 

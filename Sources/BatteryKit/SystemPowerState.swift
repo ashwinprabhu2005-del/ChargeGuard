@@ -2,18 +2,21 @@ import Foundation
 import IOKit
 
 /// System-level power facts that are not part of the battery gauge: whether the lid is
-/// closed, and macOS's own charge limit.
+/// closed, macOS's own charge limit, and whether macOS is overriding it to charge to full.
 struct SystemPowerState: Equatable, Sendable {
     /// `AppleClamshellState` (nil = unknown, e.g. a desktop Mac).
     var lidClosed: Bool?
     /// macOS 26.4+ Charge Limit in percent, 100 = none (nil = unknown / not available).
     var chargeLimit: Int?
+    /// See `ChargeToFullOverride` (nil = unknown).
+    var chargingToFull: Bool?
 
     static let unknown = SystemPowerState()
 
-    /// Reads both values. Never blocks on a subprocess (see `SystemChargeLimitMonitor`).
+    /// Reads the values. Never blocks on a subprocess (see `SystemChargeLimitMonitor`).
     static func read() -> SystemPowerState {
-        SystemPowerState(lidClosed: Clamshell.isClosed(), chargeLimit: SystemChargeLimitMonitor.shared.currentLimit())
+        SystemPowerState(lidClosed: Clamshell.isClosed(), chargeLimit: SystemChargeLimitMonitor.shared.currentLimit(),
+                         chargingToFull: ChargeToFullOverride.isActive())
     }
 }
 

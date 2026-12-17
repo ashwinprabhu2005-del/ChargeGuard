@@ -63,9 +63,45 @@ enum StatusText {
         "Limit \(limit)% reached — battery resting, the Mac runs on adapter power"
     }
 
+    /// Bypass with the battery a little under the limit and macOS not charging it (it doesn't top
+    /// the battery up by itself once the level has slipped under the limit): it rests there.
+    static func bypassResting(limit: Int, now percent: Int) -> String {
+        "Resting at \(percent)% — macOS isn't topping it up to \(limit)%, the Mac runs on adapter power"
+    }
+
     /// Bypass with the battery above the new limit: macOS runs the Mac on battery until it is down there.
     static func bypassLowering(limit: Int, now percent: Int) -> String {
         "Lowering to \(limit)% (now \(percent)%) — macOS runs the Mac on battery until it gets there"
+    }
+
+    /// The same before macOS has started to run the Mac on the battery.
+    static func bypassAboveLimit(limit: Int, now percent: Int) -> String {
+        "Above the \(limit)% limit (now \(percent)%) — waiting for macOS to bring it down"
+    }
+
+    /// The charger delivers power, but less than the Mac uses.
+    static func adapterCannotKeepUp(watts: Int?, now percent: Int) -> String {
+        let adapter = watts.map { "The \($0) W adapter" } ?? "This adapter"
+        return "\(adapter) can't keep up right now — the battery is helping (\(percent)%)"
+    }
+
+    /// A charger is attached but nothing comes out of it.
+    static func adapterNotSupplying(now percent: Int) -> String {
+        "The charger isn't delivering power — the Mac is running on its battery (\(percent)%)"
+    }
+
+    /// macOS recalibrates its battery gauge now and then by charging to full over any limit.
+    static func macOSChargingToFull(limit: Int) -> String {
+        "macOS is charging to 100% to recalibrate the battery — \(limit)% applies again afterwards"
+    }
+
+    static func macOSRecalibratingAtFull(limit: Int) -> String {
+        "macOS is recalibrating the battery at full — \(limit)% applies again afterwards"
+    }
+
+    /// Bypass with the battery still charging past the limit and no recalibration announced.
+    static func bypassNotHeld(limit: Int, now percent: Int) -> String {
+        "Charging past \(limit)% (now \(percent)%) — macOS isn't holding the limit right now"
     }
 
     static func discharging(to target: Int, now percent: Int) -> String {

@@ -264,7 +264,12 @@ enum RestoreDefaultsCommand {
                                         dryRun: false,
                                         info: { lines.append($0) }, warn: { lines.append("warning: " + $0) })
         manager.restoreOriginal(reason: "removing ChargeGuard", now: Date(), force: true)
-        if let problem = manager.problem { return "macOS Charge Limit: \(problem)" }
+        // The setting that kept macOS from ordering full charges goes with ChargeGuard.
+        let gauge = GaugeCheckManager(controller: SystemGaugeCheck(),
+                                      memoryPath: CGConstants.supportDirectory + "/full-charge-setting.json",
+                                      dryRun: false, info: { _ in }, warn: { lines.append("warning: " + $0) })
+        gauge.update(wanted: false, now: Date())
+        if let problem = manager.problem ?? gauge.status.problem { return "macOS Charge Limit: \(problem)" }
         return "macOS Charge Limit: " + (lines.last ?? "nothing to put back")
     }
 

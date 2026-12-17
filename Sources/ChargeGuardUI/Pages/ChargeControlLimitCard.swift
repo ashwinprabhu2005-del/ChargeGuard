@@ -136,6 +136,9 @@ struct ChargeControlLimitCard: View {
         guard model.capabilities.supportsDischarge else {
             return "Not available on this Mac: its firmware offers no way to switch off the power adapter input."
         }
+        if model.bypassInForce {
+            return "Not used while Bypass is on: macOS itself brings the battery down to the limit."
+        }
         return "When plugged in above the limit (for example after a Top Up), the Mac runs from its battery until it is back at the limit, even though the adapter stays plugged in."
     }
 }

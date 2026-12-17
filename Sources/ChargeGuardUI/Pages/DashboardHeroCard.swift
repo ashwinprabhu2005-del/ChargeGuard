@@ -69,6 +69,10 @@ struct DashboardHeroCard: View {
             VStack(alignment: .leading, spacing: 7) {
                 limitFact
                 powerSourceFact
+                if let note = model.powerNote {
+                    DashboardHeroFact(symbol: note.kind == .weakAdapter ? "exclamationmark.triangle" : "info.circle",
+                                      text: note.text, secondary: note.kind == .macOSBolt)
+                }
                 if let time = timeFact { DashboardHeroFact(symbol: "clock", text: time) }
             }
             quickActions
@@ -186,6 +190,14 @@ struct DashboardLimitPanel: View {
         if draftLimit != nil { return "Release to set the limit to \(shownLimit)%." }
         if !model.isHelperReady { return "Install the helper to enforce a limit." }
         if !model.config.controlEnabled { return "Charge control is off." }
+        if model.bypassInForce {
+            if model.macOSChargingToFull { return "macOS is recalibrating the battery; this limit returns afterwards." }
+            switch model.mode {
+            case .lowering: return "Bypass: macOS is bringing the battery down to this limit."
+            case .weakAdapter: return "Bypass: macOS stops charging here. This charger can't power the Mac right now."
+            default: return "Bypass: macOS holds the battery here, the Mac runs on the adapter."
+            }
+        }
         var parts: [String] = []
         if model.config.sailingMode && model.config.hasLimit { parts.append("Sailing to \(model.config.sailingLowerBound)%") }
         if model.config.automaticDischarge { parts.append("auto-discharge on") }

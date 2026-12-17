@@ -33,6 +33,11 @@ struct ActuationOutcome: Equatable {
 ///   adapter is never postponed.
 /// - Every write is read back. A mismatch counts as a failed write: the value is marked
 ///   unknown, reported in `errors` and retried on the next pass.
+/// - The adapter input also reads "off" while the charger itself isn't delivering (the cable
+///   is moved, the adapter renegotiates, a moment after waking). Unless another battery tool
+///   is running, one such moment is only logged: a failed write is reported once it is still
+///   there `ConflictTracker.episodeGap` later, and "another program" once it happened on
+///   `ConflictTracker.threshold` separate occasions.
 /// - The MagSafe LED is left to macOS unless a custom colour is wanted; after a custom
 ///   colour, `.system` is written once to hand control back. On startup/reapply (or while
 ///   the LED owner is unknown) a colour that ChargeGuard did not set is handed back too.
@@ -51,11 +56,13 @@ final class HardwareActuator {
     let hardware: ChargingHardwareControlling
     private let logger: HelperLogger
     private let timing: Timing
-    /// Name of another installed battery tool (for conflict messages), nil when none.
+    /// Name of another battery tool that is running (for conflict messages), nil when none.
     private let conflictingTool: () -> String?
     /// A custom LED write failed or did not stick: write again next time (including the
     /// one-time hand-back to `.system`).
     private var ledRetryPending = false
+    /// Since when writes to the adapter input haven't read back (nil: the last one did).
+    private var adapterMismatchSince: Date?
     private(set) var conflicts = ConflictTracker()
 
     /// Values read from the SMC during the latest pass (nil = not readable).
@@ -78,10 +85,16 @@ final class HardwareActuator {
     ///   - attributeExternalChanges: count values that differ from what was applied as another
     ///     program's change. Off around sleep, when the SMC itself may have reset them; the
     ///     values are still corrected.
+    ///   - adapterSettled: false while no adapter is connected or right after one was plugged in
+    ///     or out. The SMC reports the adapter input however it likes then (observed: CHIE reading
+    ///     "off" with the cable out): that is neither another program's change nor a failed
+    ///     write, so it is neither attributed, reported nor counted; the value is checked again
+    ///     on the next pass.
     func apply(_ decision: ControlDecision, to state: inout ControllerState, force: Bool, now: Date = Date(),
-               reclaimLED: Bool = false, attributeExternalChanges: Bool = true) -> ActuationOutcome {
+               reclaimLED: Bool = false, attributeExternalChanges: Bool = true,
+               adapterSettled: Bool = true) -> ActuationOutcome {
         var outcome = ActuationOutcome()
-        let pass = Pass(force: force, now: now, attribute: attributeExternalChanges)
+        let pass = Pass(force: force, now: now, attribute: attributeExternalChanges, adapterSettled: adapterSettled)
         // Order matters: re-enable the adapter before anything else so a later failure can
         // never leave the Mac discharging; when a discharge starts, inhibit charging first
         // and cut the adapter input last.
@@ -153,9 +166,14 @@ final class HardwareActuator {
     }
 
     /// A warning while another program changed the charging or adapter key recently (nil
-    /// otherwise). Names AlDente when its helper is installed.
+    /// otherwise). Names AlDente when it is running. See the type comment for the adapter input.
     func conflictWarning(now: Date) -> String? {
-        let keys = [chargingKey, adapterKey].filter { conflicts.count($0.key, kind: .external, now: now) > 0 }
+        var keys = [chargingKey, adapterKey].filter { conflicts.count($0.key, kind: .external, now: now) > 0 }
+        guard !keys.isEmpty else { return nil }
+        let tool = conflictingTool()
+        if tool == nil {
+            keys.removeAll { $0.key == .adapter && !isRepeatedAdapterChange(now: now) }
+        }
         guard !keys.isEmpty else { return nil }
         let names = keys.map(\.label).joined(separator: " and ")
         let contested = keys.contains { conflicts.isContested($0.key, now: now) }
@@ -167,12 +185,28 @@ final class HardwareActuator {
         } else {
             message = "Another program changed the \(names) setting; ChargeGuard set it back."
         }
-        if let tool = conflictingTool() {
-            message += " \(tool)'s helper is installed: quit \(tool) and turn off its helper to avoid conflicts."
+        if let tool {
+            message += " \(tool) is running: quit it and turn off its helper to avoid conflicts."
+        } else if keys.contains(where: { $0.key == .adapter }) {
+            message += " Check for another battery tool, or a loose or faulty charger or cable."
         } else {
             message += " Quit any other battery tool to avoid conflicts."
         }
         return message
+    }
+
+    private func isRepeatedAdapterChange(now: Date) -> Bool {
+        conflicts.episodes(.adapter, kind: .external, now: now) >= conflicts.threshold
+    }
+
+    /// Notes a write to the adapter input that didn't read back, and returns whether that has
+    /// been going on long enough to be a problem rather than a charger being moved.
+    private func adapterMismatchPersists(now: Date) -> Bool {
+        if let since = adapterMismatchSince, since <= now {
+            return now.timeIntervalSince(since) >= conflicts.episodeGap
+        }
+        adapterMismatchSince = now
+        return false
     }
 
     // MARK: Charging and adapter keys
@@ -181,6 +215,8 @@ final class HardwareActuator {
         var force: Bool
         var now: Date
         var attribute: Bool
+        /// See `apply(adapterSettled:)`; only the adapter key is affected.
+        var adapterSettled = true
     }
 
     /// One boolean SMC setting (charging inhibit or adapter input).
@@ -228,17 +264,26 @@ final class HardwareActuator {
     private func applyValue(_ spec: BoolKey, desired: Bool, state: inout ControllerState, pass: Pass,
                             outcome: inout ActuationOutcome) {
         guard spec.isSupported else { return }
+        let settling = spec.key == .adapter && !pass.adapterSettled
         if !pass.force {
             // Reconcile with the SMC: what was applied may have been changed since.
             let live = spec.read()
             observe(spec, live)
             if let live, let applied = state[keyPath: spec.applied], live != applied {
                 state[keyPath: spec.applied] = live
-                if pass.attribute {
+                if settling {
+                    logger.info("\(spec.name) reads \(Self.onOff(live)) while the adapter is unplugged or was just " +
+                                "plugged in or out (ChargeGuard set it \(Self.onOff(applied))); not another program")
+                } else if pass.attribute {
                     conflicts.record(spec.key, .external, now: pass.now)
                     outcome.externalChanges.append(spec.name)
-                    logger.warn("external change detected (another battery tool?): \(spec.label) reads " +
-                                "\(Self.onOff(live)) but ChargeGuard set it \(Self.onOff(applied))")
+                    if spec.key == .adapter, !isRepeatedAdapterChange(now: pass.now), conflictingTool() == nil {
+                        logger.info("\(spec.name) reads \(Self.onOff(live)) although ChargeGuard set it " +
+                                    "\(Self.onOff(applied)) (the charger may be changing); setting it again")
+                    } else {
+                        logger.warn("external change detected (another battery tool?): \(spec.label) reads " +
+                                    "\(Self.onOff(live)) but ChargeGuard set it \(Self.onOff(applied))")
+                    }
                 } else {
                     logger.info("\(spec.name) reads \(Self.onOff(live)) after sleep (ChargeGuard set it " +
                                 "\(Self.onOff(applied)))")
@@ -259,16 +304,29 @@ final class HardwareActuator {
             let readBack = spec.read()
             observe(spec, readBack)
             if let readBack, readBack != desired {
-                // Treated like a failed write: unknown state, reported, retried next pass.
                 state[keyPath: spec.applied] = nil
-                conflicts.record(spec.key, .mismatch, now: pass.now)
-                outcome.mismatches.append(spec.name)
-                outcome.errors.append("\(spec.failure(desired)): \(spec.label) reads \(Self.onOff(readBack)) " +
-                                      "after writing \(Self.onOff(desired))")
-                logger.warn("read-back mismatch: \(spec.name) should be \(Self.onOff(desired)) but reads " +
-                            "\(Self.onOff(readBack))")
+                if settling {
+                    // Not a failed write: the SMC says nothing reliable while the adapter is (un)plugged.
+                    // The value stays unknown and is written and read again on the next pass.
+                    logger.info("\(spec.name) reads \(Self.onOff(readBack)) after writing \(Self.onOff(desired)) while the " +
+                                "adapter is unplugged or was just plugged in or out; checking again on the next pass")
+                } else {
+                    // Treated like a failed write: unknown state, reported, retried next pass.
+                    conflicts.record(spec.key, .mismatch, now: pass.now)
+                    outcome.mismatches.append(spec.name)
+                    if spec.key == .adapter, !adapterMismatchPersists(now: pass.now), conflictingTool() == nil {
+                        logger.info("\(spec.name) reads \(Self.onOff(readBack)) after writing \(Self.onOff(desired)); " +
+                                    "checking again on the next pass")
+                    } else {
+                        outcome.errors.append("\(spec.failure(desired)): \(spec.label) reads \(Self.onOff(readBack)) " +
+                                              "after writing \(Self.onOff(desired))")
+                        logger.warn("read-back mismatch: \(spec.name) should be \(Self.onOff(desired)) but reads " +
+                                    "\(Self.onOff(readBack))")
+                    }
+                }
             } else {
                 state[keyPath: spec.applied] = desired
+                if spec.key == .adapter { adapterMismatchSince = nil }
             }
         } catch {
             state[keyPath: spec.applied] = nil

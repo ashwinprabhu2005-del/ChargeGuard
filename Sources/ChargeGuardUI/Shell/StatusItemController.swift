@@ -96,6 +96,9 @@ final class StatusItemController: NSObject {
         }
         NSApp.activate()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        // Also set in popoverWillShow (the point that matters); repeated here in case AppKit
+        // swapped the window in between.
+        PopoverSpaces.apply(to: popover.contentViewController?.view.window)
         popover.contentViewController?.view.window?.makeKey()
     }
 
@@ -116,6 +119,9 @@ final class StatusItemController: NSObject {
 
 extension StatusItemController: NSPopoverDelegate {
     func popoverWillShow(_ notification: Notification) {
+        // Before the window is ordered in: otherwise a popover opened while another app is
+        // full-screen lands on a desktop Space and never shows (see PopoverSpaces).
+        PopoverSpaces.apply(to: popover.contentViewController?.view.window)
         statusItem.button?.highlight(true)
         model.setSurfaceVisible(.popover, true)
         // .transient closes on clicks inside our own app; clicks in other apps or on the

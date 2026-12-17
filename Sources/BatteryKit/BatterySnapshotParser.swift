@@ -21,6 +21,7 @@ enum BatterySnapshotParser {
         snapshot.adapterInputDisabled = sensors?.adapterInputDisabled
         snapshot.lidClosed = system.lidClosed
         snapshot.systemChargeLimit = system.chargeLimit
+        snapshot.macOSChargingToFull = system.chargingToFull
         return snapshot
     }
 
@@ -188,8 +189,10 @@ enum BatterySnapshotParser {
         // Family codes are 32-bit values such as 0xE000400A; normalise to the signed form
         // IOPowerSources uses so that both sources compare equal.
         let family = RegistryValue.int64(d["FamilyCode"]).map { Int(Int32(truncatingIfNeeded: $0)) }
+        // Only the adapter's own name. "Description" is macOS's internal kind ("pd charger" for
+        // any USB‑C charger that isn't Apple's), so the wattage says more than it does.
         return AdapterInfo(watts: watts,
-                           name: RegistryValue.string(d["Name"]) ?? RegistryValue.string(d["Description"]),
+                           name: RegistryValue.string(d["Name"]),
                            manufacturer: RegistryValue.string(d["Manufacturer"]),
                            voltageV: millivolts.flatMap { $0 > 0 ? Double($0) / 1000 : nil },
                            currentA: milliamps.flatMap { $0 > 0 ? Double($0) / 1000 : nil },
@@ -214,15 +217,19 @@ enum BatterySnapshotParser {
         if RegistryValue.bool(r["ExternalConnected"]) == true { return true }
         if RegistryValue.bool(r["AppleRawExternalConnected"]) == true { return true }
         if hasAdapterDetails { return true }
-        if let mw = RegistryValue.int(telemetry["SystemPowerIn"]), mw >= 500 { return true }
-        if let mv = RegistryValue.int(telemetry["SystemVoltageIn"]), mv >= 4500 { return true }
         if let sensors {
             // AC-W reads −1 on battery on the M5. Only a positive port number counts, as in
             // batt: 0 is not known to mean "attached" and would otherwise pin the plug state.
             if let port = sensors.activeAdapterPort, port > 0 { return true }
             if let w = sensors.adapterPowerInW, w >= 0.5 { return true }
             if let v = sensors.adapterInputVoltageV, v >= 4.5 { return true }
+            // These follow the cable at once. The registry's power telemetry below lags it
+            // (observed: still showing power 59 s after the cable was pulled), so it must not
+            // overrule an input voltage that is gone.
+            if sensors.adapterInputVoltageV != nil { return false }
         }
+        if let mw = RegistryValue.int(telemetry["SystemPowerIn"]), mw >= 500 { return true }
+        if let mv = RegistryValue.int(telemetry["SystemVoltageIn"]), mv >= 4500 { return true }
         return false
     }
 
@@ -238,8 +245,8 @@ enum BatterySnapshotParser {
         return nil
     }
 
-    /// Power taken from the adapter. nil when no adapter is attached; 0 while one is attached
-    /// but not supplying (e.g. forced discharge).
+    /// Power taken from the adapter. nil when no adapter is attached (whatever lagging telemetry
+    /// still says); 0 while one is attached but not supplying (e.g. forced discharge).
     static func adapterPowerIn(telemetry: [String: Any], sensors: SMCSensorValues?, physicallyConnected: Bool) -> Double? {
         let watts: Double?
         if let mw = RegistryValue.int(telemetry["SystemPowerIn"]), mw >= 0 {
@@ -247,9 +254,7 @@ enum BatterySnapshotParser {
         } else {
             watts = sensors?.adapterPowerInW
         }
-        guard let watts else { return nil }
-        if physicallyConnected { return watts }
-        return watts >= 0.5 ? watts : nil
+        return physicallyConnected ? watts : nil
     }
 
     // MARK: - Health condition

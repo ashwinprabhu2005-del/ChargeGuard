@@ -71,10 +71,9 @@ enum HelperInstallation {
         FileManager.default.fileExists(atPath: CGConstants.helperInstallPath)
     }
 
-    /// Another battery tool's privileged helper is registered with launchd.
+    /// AlDente is running, or installed so that it can start again (leftover files don't count).
     static var conflictingHelperInstalled: Bool {
-        FileManager.default.fileExists(atPath: CGConstants.alDenteHelperPlist)
-            || FileManager.default.fileExists(atPath: CGConstants.alDenteHelperPlistFree)
+        ConflictingTool.isInstalled() || ConflictingTool.isRunning()
     }
 
     static var socketOverridden: Bool {

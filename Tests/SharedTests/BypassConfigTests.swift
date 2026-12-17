@@ -59,4 +59,20 @@ final class BypassConfigTests: XCTestCase {
         let old = try JSONDecoder().decode(HelperStatus.self, from: JSONSerialization.data(withJSONObject: object))
         XCTAssertNil(old.macOSLimit)
     }
+
+    /// Older config files have no such key; the setting is off unless the user turns it on.
+    func testSkippingMacOSsFullChargesIsOffByDefaultAndNeedsAnEnforcedLimit() throws {
+        let old = try JSONDecoder().decode(ChargeConfig.self, from: Data(#"{"chargeLimit":60}"#.utf8))
+        XCTAssertFalse(old.skipMacOSFullCharges)
+        var c = old
+        c.skipMacOSFullCharges = true
+        XCTAssertTrue(c.skipsMacOSFullCharges)
+        c.controlEnabled = false
+        XCTAssertFalse(c.skipsMacOSFullCharges)
+        c.controlEnabled = true
+        c.chargeLimit = 100
+        XCTAssertFalse(c.skipsMacOSFullCharges)
+        let again = try JSONDecoder().decode(ChargeConfig.self, from: JSONEncoder().encode(c))
+        XCTAssertTrue(again.skipMacOSFullCharges)
+    }
 }

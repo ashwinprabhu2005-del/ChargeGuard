@@ -37,6 +37,12 @@ enum ShellFormat {
         return String(format: "%d h %02d min", minutes / 60, minutes % 60)
     }
 
+    /// The same for the popover's narrow figures ("3h 55m"): the long form is cut off there.
+    static func compactDuration(minutes: Int) -> String {
+        if minutes < 60 { return "\(minutes) min" }
+        return String(format: "%dh %02dm", minutes / 60, minutes % 60)
+    }
+
     /// Relevant remaining time (see `AppModel.timeEstimate`): to the limit while charging
     /// toward it, to full during Top Up, to the target while discharging, to empty on battery.
     @MainActor

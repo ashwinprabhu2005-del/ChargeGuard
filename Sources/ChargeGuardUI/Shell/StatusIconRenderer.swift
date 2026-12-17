@@ -89,9 +89,10 @@ public enum StatusIconRenderer {
         switch mode {
         case .charging, .topUp: return .bolt
         case .full: return .plug
-        case .limitReached, .paused: return .pause
+        case .limitReached, .resting, .paused: return .pause
         case .sailing: return .sailboat
-        case .discharging: return .minus
+        case .discharging, .lowering: return .minus
+        case .weakAdapter: return .warning
         case .heatProtection: return .flame
         case .calibrating: return .calibrate
         case .unsupported: return .warning
@@ -105,8 +106,8 @@ public enum StatusIconRenderer {
     static func tint(for mode: ControlMode) -> Tint {
         switch mode {
         case .charging, .topUp, .full: return .green
-        case .limitReached, .sailing, .paused: return .blue
-        case .discharging: return .orange
+        case .limitReached, .resting, .sailing, .paused: return .blue
+        case .discharging, .lowering, .weakAdapter: return .orange
         case .heatProtection: return .red
         case .calibrating: return .purple
         case .disabled, .unsupported, .onBattery: return .neutral

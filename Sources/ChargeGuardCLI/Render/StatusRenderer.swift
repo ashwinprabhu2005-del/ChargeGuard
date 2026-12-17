@@ -31,19 +31,52 @@ enum StatusRenderer {
         return "On (\(config.sailingRange)% range — charging resumes at \(config.sailingLowerBound)%)"
     }
 
+    static func fullChargeText(_ status: HelperStatus) -> String {
+        guard let skip = status.fullChargeSkip else { return "Unknown (helper too old)" }
+        if let problem = skip.problem { return problem }
+        let restart = skip.needsRestart ? " — restart your Mac for it to take effect" : ""
+        if skip.stored { return "On" + (skip.needsRestart ? restart : " (macOS may still charge fully every few weeks)") }
+        return "Off" + restart
+    }
+
     static func bypassText(_ status: HelperStatus) -> String {
         let config = status.config
         guard status.capabilities.limitsViaAdapter else { return "Not needed (this Mac's charge limit keeps the adapter on)" }
         guard config.bypassMode else { return "Off" }
         guard config.hasLimit else { return "On — nothing to hold at a limit of 100%" }
         guard let limit = status.macOSLimit else { return "On (helper too old to report macOS's limit)" }
-        if !limit.supported { return "On — macOS's Charge Limit isn't available, holding the limit by switching to battery power" }
+        if !limit.supported {
+            return "On — macOS's Charge Limit isn't available, so the limit isn't being held (turn Bypass off to switch to battery power at the limit)"
+        }
         if let problem = limit.problem { return "On — \(problem)" }
+        if status.reading?.macOSChargingToFull == true {
+            return "On — macOS is charging to 100% to recalibrate the battery; it holds \(config.chargeLimit)% again afterwards"
+        }
         if limit.waitingForCharger {
             return "On — macOS holds \(config.chargeLimit)% while the charger is connected (the adapter input is off for now)"
         }
+        if status.mode == .lowering { return "On — macOS is bringing the battery down to \(config.chargeLimit)% (running on battery)" }
+        if status.mode == .weakAdapter {
+            return "On — macOS stops charging at \(config.chargeLimit)%; this charger can't power the Mac by itself right now"
+        }
         if limit.verified { return "On (macOS holds the battery at \(config.chargeLimit)%, the Mac runs on the adapter)" }
         return "On (asking macOS to hold \(config.chargeLimit)%…)"
+    }
+
+    /// "Allowed" only says ChargeGuard blocks nothing. With Bypass macOS decides, and at its limit nothing
+    /// is charging although macOS still draws a bolt: say so rather than let "Allowed" read as "charging".
+    static func chargingText(_ status: HelperStatus) -> String {
+        guard status.chargingEnabled else { return "Inhibited" }
+        if status.config.bypassActive, status.capabilities.limitsViaAdapter, let reading = status.reading,
+           reading.pluggedIn, !reading.isCharging {
+            switch status.mode {
+            case .lowering: return "Allowed — not charging now (macOS is lowering the battery)"
+            case .weakAdapter: return "Allowed — not charging now (the charger can't power the Mac by itself)"
+            case .full: return "Allowed — not charging now (the battery is full)"
+            default: return "Allowed — not charging now (macOS holds the battery)"
+            }
+        }
+        return "Allowed"
     }
 
     static func heatText(_ config: ChargeConfig) -> String {
@@ -96,7 +129,7 @@ enum StatusRenderer {
         var control: [(String, String)] = [
             ("Charge control", config.controlEnabled ? "On" : "Off — macOS manages charging"),
             ("Charge limit", limitText(config)),
-            ("Charging", status.chargingEnabled ? "Allowed" : "Inhibited"),
+            ("Charging", chargingText(status)),
         ]
         if !caps.supportsChargeLimit {
             control.append(("Unavailable", caps.unsupportedReason ?? "This Mac has no supported charging-control key"))
@@ -115,13 +148,21 @@ enum StatusRenderer {
         if let lpm = status.lowPowerModeEnabled { control.append(("Low Power Mode", Format.onOff(lpm))) }
         report.add("Charge control", control)
 
+        // Settings that switch the Mac to battery power, which ChargeGuard doesn't do by itself with Bypass.
+        let bypassInForce = caps.limitsViaAdapter && config.bypassActive
+        func unusedWithBypass(_ text: String, on: Bool) -> String {
+            bypassInForce && on ? "\(text) — not used while Bypass is on" : text
+        }
         var settings: [(String, String)] = [
-            ("Automatic discharge", Format.onOff(config.automaticDischarge)),
+            ("Automatic discharge", unusedWithBypass(Format.onOff(config.automaticDischarge), on: config.automaticDischarge)),
             ("Sailing mode", sailingText(config)),
         ]
-        if caps.limitsViaAdapter { settings.append(("Bypass", bypassText(status))) }
+        if caps.limitsViaAdapter {
+            settings.append(("Bypass", bypassText(status)))
+            settings.append(("Skip full charges", fullChargeText(status)))
+        }
         settings += [
-            ("Heat protection", heatText(config)),
+            ("Heat protection", unusedWithBypass(heatText(config), on: config.heatProtection)),
             ("Percentage source", config.useHardwarePercentage ? "Hardware (gas gauge)" : "macOS displayed"),
             ("Sleep behavior", config.sleepBehavior.title),
         ]
@@ -136,7 +177,7 @@ enum StatusRenderer {
             ("Helper version", "\(status.helperVersion) (protocol \(status.protocolVersion))"
                 + (status.dryRun ? " — dry run, no hardware writes" : "")),
             ("Running since", Format.time(status.startedAt)),
-            ("Hardware", Format.capabilities(caps)),
+            ("Hardware", Format.capabilities(caps, bypass: config.bypassActive)),
         ]
         if status.helperVersion != CGConstants.helperVersion {
             helper.append(("Note", "This CLI is version \(CGConstants.appVersion); reinstall the helper from the app to update it."))

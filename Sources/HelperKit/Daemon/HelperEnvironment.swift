@@ -17,6 +17,8 @@ struct HelperEnvironment {
     var lowPowerMode: LowPowerModeControlling
     /// macOS's own Charge Limit, which Bypass sets (see `MacOSLimitManager`).
     var macOSLimit: MacOSLimitControlling = UnavailableMacOSLimit()
+    /// The setting that keeps macOS from ordering full charges (see `GaugeCheckManager`).
+    var gaugeCheck: GaugeCheckControlling = UnavailableGaugeCheck()
     /// A ChargeGuard 1.2 note about the user's previous macOS limit, to take over from.
     var legacyLimitMemory: () -> LegacyLimitMemory? = { nil }
     var authorizer: PeerAuthorizing
@@ -59,6 +61,7 @@ struct HelperEnvironment {
                                  assertion: assertion,
                                  lowPowerMode: PMSetLowPowerMode(),
                                  macOSLimit: SystemMacOSLimit(),
+                                 gaugeCheck: SystemGaugeCheck(),
                                  legacyLimitMemory: { LegacyLimitMemory.find() },
                                  authorizer: AdminGroupAuthorizer(),
                                  paths: .fromEnvironment(),
@@ -67,7 +70,7 @@ struct HelperEnvironment {
                                  observesSystemEvents: true,
                                  requiresRoot: !options.dryRun,
                                  powerState: RootDomainPowerState(),
-                                 conflictingTool: HelperEnvironment.installedConflictingTool)
+                                 conflictingTool: HelperEnvironment.runningConflictingTool)
     }
 
     /// The current calendar with the current system time zone (`TimeZone.current` is reset
@@ -78,9 +81,9 @@ struct HelperEnvironment {
         return calendar
     }
 
-    /// "AlDente" when AlDente's privileged helper is installed (we only detect and warn).
-    static func installedConflictingTool() -> String? {
-        let plists = [CGConstants.alDenteHelperPlist, CGConstants.alDenteHelperPlistFree]
-        return plists.contains { FileManager.default.fileExists(atPath: $0) } ? "AlDente" : nil
+    /// "AlDente" while its app or privileged helper is running (we only detect and warn).
+    /// Files a removed app left behind change nothing, so they don't count.
+    static func runningConflictingTool() -> String? {
+        ConflictingTool.isRunning() ? ConflictingTool.name : nil
     }
 }

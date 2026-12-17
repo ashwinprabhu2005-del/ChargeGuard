@@ -14,8 +14,9 @@ import ChargeGuardShared
 // listed within seconds and macOS ran the Mac on battery to get there).
 //
 // This is private and undocumented, so everything here verifies instead of assuming: the
-// limit counts as set only when `pmset -g battlimit` lists it, and the engine's safety net
-// (BypassWatch) takes over when the battery charges past the limit anyway.
+// limit counts as set only when `pmset -g battlimit` lists it, and a limit macOS doesn't apply
+// is reported. (While Bypass is on ChargeGuard never switches the Mac to battery power by
+// itself, not even when the battery charges past the limit; see the engine.)
 
 /// Names macOS uses for its stored Charge Limit.
 public enum MacOSLimitKeys {
@@ -208,13 +209,22 @@ public enum MacOSLimitPolicy {
 /// - Before the first change the user's own stored limit is saved (`macos-limit.json`); it is put
 ///   back when Bypass ends or the helper is told to restore defaults (not when it merely stops:
 ///   macOS keeps holding the limit while the helper restarts or is updated).
-/// - A limit counts as set only when macOS lists it. If it does not within `verifyTimeout`, the
-///   problem is reported (the engine's safety net holds the limit meanwhile) and another attempt
-///   follows after `retryInterval`.
+/// - A limit counts as set only when macOS lists it. macOS applies a changed limit at its next
+///   battery event (a percentage change, a plug event), not when it is told: with a 20 W charger
+///   that took five minutes. So a limit that is not listed yet is just "pending" for
+///   `verifyTimeout`; only after that is it reported as a problem and another attempt follows
+///   after `retryInterval`. While macOS itself suspends the limit to charge to full (its gauge
+///   recalibration) nothing is overdue.
 /// - In dry-run mode the intended change is only logged.
 /// - Confined to one queue by its caller.
 public final class MacOSLimitManager {
-    public static let verifyTimeout: TimeInterval = 60
+    /// How long a written limit may stay unlisted before it counts as a problem.
+    public static let verifyTimeout: TimeInterval = 15 * 60
+    /// The reload signal is sent once more this long after the first.
+    public static let reloadAgainAfter: TimeInterval = 20
+    /// A pending limit is checked on every evaluation for this long, then every `pendingCheckInterval`.
+    public static let pendingFastPhase: TimeInterval = 60
+    public static let pendingCheckInterval: TimeInterval = 30
     public static let recheckInterval: TimeInterval = 120
     public static let retryInterval: TimeInterval = 300
     public static let supportRecheckInterval: TimeInterval = 300
@@ -259,7 +269,9 @@ public final class MacOSLimitManager {
     /// cut (discharge, pause, heat protection) or the cable is out; macOS then drops its limit
     /// (about five minutes later, as observed) and takes it up again when the charger is back, so
     /// the limit is only written meanwhile, never verified or reported as a problem.
-    public func update(wanted: Int?, chargerVisible: Bool = true, now: Date) {
+    /// `suspendedByMacOS`: macOS is charging to full over the limit, so a limit it doesn't list
+    /// meanwhile is not overdue.
+    public func update(wanted: Int?, chargerVisible: Bool = true, suspendedByMacOS: Bool = false, now: Date) {
         guard checkSupported(now: now) else {
             status = MacOSLimitStatus(supported: false, wanted: wanted, managed: memory.managed,
                                       originalLimit: memory.originalLimit,
@@ -276,10 +288,10 @@ public final class MacOSLimitManager {
             }
             return
         }
-        apply(wanted, chargerVisible: chargerVisible, now: now)
+        apply(wanted, chargerVisible: chargerVisible, suspendedByMacOS: suspendedByMacOS, now: now)
     }
 
-    private func apply(_ wanted: Int, chargerVisible: Bool, now: Date) {
+    private func apply(_ wanted: Int, chargerVisible: Bool, suspendedByMacOS: Bool, now: Date) {
         let chargerChanged = lastChargerVisible != chargerVisible
         lastChargerVisible = chargerVisible
         if chargerVisible, !chargerChanged, let failure = lastFailure, now >= failure,
@@ -288,7 +300,14 @@ public final class MacOSLimitManager {
             return
         }
         let wantedChanged = status.wanted != wanted
-        let due = pending != nil || wantedChanged || chargerChanged
+        // A pending limit is looked at on every evaluation for the first minute, then every half
+        // minute: each look runs `pmset`, and macOS may need many minutes.
+        let pendingDue: Bool = {
+            guard let pending else { return false }
+            let spacing = now.timeIntervalSince(pending.since) < Self.pendingFastPhase ? 0 : Self.pendingCheckInterval
+            return lastCheck.map { now < $0 || now.timeIntervalSince($0) >= spacing } ?? true
+        }()
+        let due = pendingDue || wantedChanged || chargerChanged
             || (lastCheck.map { now < $0 || now.timeIntervalSince($0) >= Self.recheckInterval } ?? true)
         guard due else { return }
         lastCheck = now
@@ -313,17 +332,22 @@ public final class MacOSLimitManager {
             return
         }
 
+        if storedRight, suspendedByMacOS, pending?.wanted == wanted {
+            // The wait for macOS starts over when it has finished charging to full.
+            pending?.since = now
+        }
+
         if storedRight, let waiting = pending, waiting.wanted == wanted {
-            // Written, not listed yet: macOS needs a moment (seconds, normally).
+            // Written, not listed yet: macOS applies it at its next battery event (minutes on a slow charger).
             let waited = now.timeIntervalSince(waiting.since)
             if waited >= Self.verifyTimeout {
                 pending = nil
                 lastFailure = now
-                fail("macOS did not pick up the \(wanted)% Charge Limit; ChargeGuard holds the limit by switching " +
-                     "to battery power instead", wanted: wanted, active: active)
+                fail("macOS still hasn't applied the \(wanted)% Charge Limit, so the battery may charge past it " +
+                     "(ChargeGuard keeps asking)", wanted: wanted, active: active)
                 return
             }
-            if waited >= Self.verifyTimeout / 3, !waiting.reloadedAgain {
+            if waited >= Self.reloadAgainAfter, !waiting.reloadedAgain {
                 pending?.reloadedAgain = true
                 if !dryRun { controller.postReload() }
             }

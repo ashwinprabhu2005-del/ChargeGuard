@@ -13,6 +13,7 @@ final class EngineHarness {
     let assertion = FakeAssertion()
     let lowPower = FakeLowPowerMode()
     let macOSLimit = FakeMacOSLimit()
+    let gaugeCheck = FakeGaugeCheck()
     let logs = LogCapture()
     let logger: HelperLogger
     let powerState = FakePowerState()
@@ -45,7 +46,7 @@ final class EngineHarness {
         }
         return HelperEnvironment(hardware: hardware, battery: battery, clock: clock, makeCalendar: makeCalendar,
                                  policy: policy ?? self.policy, assertion: assertion, lowPowerMode: lowPower,
-                                 macOSLimit: macOSLimit, authorizer: authorizer, paths: dir.paths, logger: logger, dryRun: dryRun,
+                                 macOSLimit: macOSLimit, gaugeCheck: gaugeCheck, authorizer: authorizer, paths: dir.paths, logger: logger, dryRun: dryRun,
                                  ipcLimits: ipcLimits, observesSystemEvents: false, requiresRoot: false,
                                  powerState: powerState, conflictingTool: { tool }, actuatorTiming: actuatorTiming)
     }

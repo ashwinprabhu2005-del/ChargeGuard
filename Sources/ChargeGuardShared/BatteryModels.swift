@@ -22,10 +22,20 @@ public struct BatteryReading: Codable, Equatable, Sendable {
     /// macOS's own charge limit in percent (System Settings › Battery › Charge Limit,
     /// macOS 26.4+). 100 = no limit active; nil = unknown or not available on this macOS.
     public var systemChargeLimit: Int?
+    /// macOS is charging the battery to 100% whatever the Charge Limit says — its occasional
+    /// recalibration of the battery gauge. nil = unknown.
+    public var macOSChargingToFull: Bool?
+    /// Signed battery power (W): + charging, - discharging. nil = unknown.
+    public var batteryPowerW: Double?
+    /// Power the Mac takes from the adapter (W). nil = unknown or nothing attached.
+    public var adapterPowerInW: Double?
+    /// The attached adapter's rated power (W). nil = unknown.
+    public var adapterWatts: Int?
 
     public init(percent: Int, hardwarePercent: Int, pluggedIn: Bool, isCharging: Bool, fullyCharged: Bool,
                 temperatureC: Double, timestamp: Date, adapterInputDisabled: Bool? = nil, lidClosed: Bool? = nil,
-                systemChargeLimit: Int? = nil) {
+                systemChargeLimit: Int? = nil, macOSChargingToFull: Bool? = nil, batteryPowerW: Double? = nil,
+                adapterPowerInW: Double? = nil, adapterWatts: Int? = nil) {
         self.percent = percent
         self.hardwarePercent = hardwarePercent
         self.pluggedIn = pluggedIn
@@ -36,6 +46,10 @@ public struct BatteryReading: Codable, Equatable, Sendable {
         self.adapterInputDisabled = adapterInputDisabled
         self.lidClosed = lidClosed
         self.systemChargeLimit = systemChargeLimit
+        self.macOSChargingToFull = macOSChargingToFull
+        self.batteryPowerW = batteryPowerW
+        self.adapterPowerInW = adapterPowerInW
+        self.adapterWatts = adapterWatts
     }
 
     /// Percentage used for control decisions.
@@ -115,6 +129,8 @@ public struct BatterySnapshot: Codable, Equatable, Sendable {
     public var lidClosed: Bool?
     /// macOS 26.4+ Charge Limit in percent (100 = none active). nil when unknown.
     public var systemChargeLimit: Int?
+    /// See `BatteryReading.macOSChargingToFull`.
+    public var macOSChargingToFull: Bool?
 
     public init(timestamp: Date = Date(), hasBattery: Bool = false, percent: Int = 0, hardwarePercent: Double = 0,
                 isCharging: Bool = false, fullyCharged: Bool = false, externalConnected: Bool = false,
@@ -126,7 +142,7 @@ public struct BatterySnapshot: Codable, Equatable, Sendable {
                 systemPowerW: Double? = nil, adapterPowerInW: Double? = nil, adapter: AdapterInfo? = nil,
                 cellVoltagesmV: [Int] = [], serial: String? = nil, deviceName: String? = nil,
                 lowPowerModeEnabled: Bool = false, adapterInputDisabled: Bool? = nil, lidClosed: Bool? = nil,
-                systemChargeLimit: Int? = nil) {
+                systemChargeLimit: Int? = nil, macOSChargingToFull: Bool? = nil) {
         self.timestamp = timestamp
         self.hasBattery = hasBattery
         self.percent = percent
@@ -159,6 +175,7 @@ public struct BatterySnapshot: Codable, Equatable, Sendable {
         self.adapterInputDisabled = adapterInputDisabled
         self.lidClosed = lidClosed
         self.systemChargeLimit = systemChargeLimit
+        self.macOSChargingToFull = macOSChargingToFull
     }
 
     /// Reading for the controller. `pluggedIn` uses the physical-connection signal so that a
@@ -173,7 +190,11 @@ public struct BatterySnapshot: Codable, Equatable, Sendable {
                        timestamp: timestamp,
                        adapterInputDisabled: adapterInputDisabled,
                        lidClosed: lidClosed,
-                       systemChargeLimit: systemChargeLimit)
+                       systemChargeLimit: systemChargeLimit,
+                       macOSChargingToFull: macOSChargingToFull,
+                       batteryPowerW: hasBattery ? batteryPowerW : nil,
+                       adapterPowerInW: adapterPowerInW,
+                       adapterWatts: adapter?.watts)
     }
 
     /// A plausible snapshot for previews, snapshots and tests.

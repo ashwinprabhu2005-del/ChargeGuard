@@ -54,6 +54,12 @@ struct Harness {
     var lidClosed: Bool?
     /// macOS's own Charge Limit reported in readings.
     var systemChargeLimit: Int?
+    /// macOS charging to full over its limit (its gauge recalibration), as reported in readings.
+    var macOSChargingToFull: Bool?
+    /// Power flow as reported in readings (nil = not reported).
+    var batteryPowerW: Double?
+    var adapterPowerInW: Double?
+    var adapterWatts: Int?
 
     private(set) var lastDecision: ControlDecision?
     /// Every event emitted by evaluations and commands, in order.
@@ -80,7 +86,8 @@ struct Harness {
         return BatteryReading(percent: percent, hardwarePercent: hardwarePercent, pluggedIn: reportedPlug,
                               isCharging: charging, fullyCharged: full, temperatureC: temperature, timestamp: now,
                               adapterInputDisabled: adapterInputDisabledReading, lidClosed: lidClosed,
-                              systemChargeLimit: systemChargeLimit)
+                              systemChargeLimit: systemChargeLimit, macOSChargingToFull: macOSChargingToFull,
+                              batteryPowerW: batteryPowerW, adapterPowerInW: adapterPowerInW, adapterWatts: adapterWatts)
     }
 
     // MARK: Driving the controller

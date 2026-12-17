@@ -56,7 +56,11 @@ struct DashboardPowerFlowCard: View {
     private var summary: String {
         switch batteryDirection {
         case .forward: return "Charging the battery"
-        case .backward: return plugged ? "Running from the battery while plugged in" : "Running from the battery"
+        case .backward:
+            guard plugged else { return "Running from the battery" }
+            // A charger that falls short still delivers its share.
+            return (adapterIn ?? 0) >= 1 && model.mode == .weakAdapter ? "The adapter and the battery are powering the Mac"
+                                                                    : "Running from the battery while plugged in"
         case .idle: return plugged ? "Powered by the adapter, battery idle" : "Battery idle"
         }
     }

@@ -83,6 +83,22 @@ public struct HelperResponse: Codable, Sendable {
     public static func failure(_ message: String) -> HelperResponse { HelperResponse(ok: false, error: message) }
 }
 
+/// The helper's view of the setting that keeps macOS from ordering full charges.
+public struct FullChargeSkipStatus: Codable, Equatable, Sendable {
+    /// The setting is stored for macOS.
+    public var stored: Bool
+    /// It was changed after the Mac last started: macOS reads it only when it starts.
+    public var needsRestart: Bool
+    /// Why it could not be stored or removed (nil = fine).
+    public var problem: String?
+
+    public init(stored: Bool = false, needsRestart: Bool = false, problem: String? = nil) {
+        self.stored = stored
+        self.needsRestart = needsRestart
+        self.problem = problem
+    }
+}
+
 /// ChargeGuard's view of macOS's own Charge Limit (System Settings › Battery), which Bypass uses
 /// to hold the battery at the limit while the Mac runs on the adapter.
 public struct MacOSLimitStatus: Codable, Equatable, Sendable {
@@ -157,6 +173,8 @@ public struct HelperStatus: Codable, Equatable, Sendable {
     public var lastError: String?
     /// macOS's own Charge Limit as the helper sees it (nil from helpers older than 1.3.0).
     public var macOSLimit: MacOSLimitStatus?
+    /// nil from helpers older than 1.4.0.
+    public var fullChargeSkip: FullChargeSkipStatus?
     public var startedAt: Date
     public var updatedAt: Date
 
@@ -166,7 +184,8 @@ public struct HelperStatus: Codable, Equatable, Sendable {
                 mode: ControlMode = .disabled, statusMessage: String = "", chargingEnabled: Bool = true,
                 adapterEnabled: Bool = true, led: LEDColor = .system, sleepPrevented: Bool = false,
                 lowPowerModeEnabled: Bool? = nil, reading: BatteryReading? = nil, lastError: String? = nil,
-                macOSLimit: MacOSLimitStatus? = nil, startedAt: Date = Date(), updatedAt: Date = Date()) {
+                macOSLimit: MacOSLimitStatus? = nil, fullChargeSkip: FullChargeSkipStatus? = nil,
+                startedAt: Date = Date(), updatedAt: Date = Date()) {
         self.helperVersion = helperVersion
         self.protocolVersion = protocolVersion
         self.dryRun = dryRun
@@ -183,6 +202,7 @@ public struct HelperStatus: Codable, Equatable, Sendable {
         self.reading = reading
         self.lastError = lastError
         self.macOSLimit = macOSLimit
+        self.fullChargeSkip = fullChargeSkip
         self.startedAt = startedAt
         self.updatedAt = updatedAt
     }
@@ -209,6 +229,9 @@ public struct HelperStatus: Codable, Equatable, Sendable {
     private static func previewMessage(mode: ControlMode, config: ChargeConfig) -> String {
         switch mode {
         case .limitReached: return "Charge limit reached (\(config.chargeLimit)%)"
+        case .resting: return "Resting — macOS isn't charging, the Mac runs on adapter power"
+        case .lowering: return "Lowering to \(config.chargeLimit)% — macOS runs the Mac on battery until it gets there"
+        case .weakAdapter: return "This adapter can't keep up right now — the battery is helping"
         case .charging: return "Charging to \(config.chargeLimit)%"
         case .discharging: return "Discharging to \(config.chargeLimit)%"
         case .topUp: return "Topping up to 100%"

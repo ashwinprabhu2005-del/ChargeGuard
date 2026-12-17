@@ -4,7 +4,7 @@ import ChargeGuardShared
 /// Commands that edit the helper configuration (getStatus → modify config → setConfig).
 /// Run without arguments, each prints the current value instead.
 enum SettingCommands {
-    static let all: [Command] = [sailing, bypass, heat, autoDischarge, sleep, led, lowPower]
+    static let all: [Command] = [sailing, bypass, fullCharges, heat, autoDischarge, sleep, led, lowPower]
 
     // MARK: Sailing
 
@@ -74,6 +74,34 @@ enum SettingCommands {
                 ? "Bypass on — macOS will hold the battery at \(limit)% and the Mac runs on the adapter."
                     + (status.config.hasLimit ? "" : " (Your limit is 100%, so there is nothing to hold yet.)")
                 : "Bypass off — the limit is held by switching to battery power again.")
+        })
+
+    // MARK: macOS's full charges
+
+    static let fullCharges = Command(
+        name: "skip-full-charges",
+        synopsis: "skip-full-charges [on|off]",
+        summary: "Keep macOS from ordering charges to 100% to re-measure the battery",
+        details: """
+        macOS charges to 100% over any limit when it has not measured the battery for a few
+        days. This stores a hidden macOS setting that stops that. It takes effect after you
+        restart the Mac. macOS may still charge fully if the battery has not been full for
+        three weeks, the percentage may be a little less accurate, and a macOS update may
+        stop honouring the setting. Example: chargeguard skip-full-charges on
+        """,
+        group: .settings, arguments: 0...1, mutates: true,
+        run: { inv in
+            guard let state = inv.positional(0) else {
+                return try show(inv) { "Skip macOS's full charges: \(StatusRenderer.fullChargeText($0))" }
+            }
+            let on = try ArgumentValue.onOff(state, name: "Skip full charges", command: "skip-full-charges")
+            if on, try inv.session.status().fullChargeSkip == nil {
+                throw CLIError.rejected("The helper is older than this tool. Update the helper from the ChargeGuard app (Settings).")
+            }
+            let status = try inv.session.updateConfig { $0.skipMacOSFullCharges = on }
+            return try ControlCommands.finish(inv, status, on
+                ? "Skipping macOS's full charges. Restart your Mac once for it to take effect."
+                : "macOS orders full charges again. Restart your Mac once for it to take effect.")
         })
 
     // MARK: Heat protection

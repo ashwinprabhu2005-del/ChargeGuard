@@ -211,7 +211,34 @@ final class BatterySnapshotParserTests: XCTestCase {
         r["AdapterDetails"] = details
         let adapter = try XCTUnwrap(parse(r).adapter)
         XCTAssertEqual(try XCTUnwrap(adapter.voltageV), 15, accuracy: 0.0001)
-        XCTAssertEqual(adapter.name, "pd charger", "Falls back to Description")
+        XCTAssertNil(adapter.name, "macOS's \"pd charger\" is not a name")
+    }
+
+    /// Any charger: a third-party USB-C one has a wattage and no name, and a source that says
+    /// nothing but its family is still an adapter.
+    func testChargersWithoutANameAreStillAdapters() throws {
+        var r = chargingSample()
+        r["AdapterDetails"] = ["Watts": 65, "Description": "pd charger", "FamilyCode": -536_854_518]
+        var s = parse(r)
+        XCTAssertEqual(s.adapter?.watts, 65)
+        XCTAssertNil(s.adapter?.name)
+        XCTAssertTrue(s.adapterPhysicallyConnected)
+        XCTAssertEqual(s.reading.adapterWatts, 65)
+
+        r["AdapterDetails"] = ["FamilyCode": -536_854_518, "Description": "usb host"]
+        s = parse(r)
+        XCTAssertNotNil(s.adapter)
+        XCTAssertNil(s.adapter?.watts)
+        XCTAssertNil(s.reading.adapterWatts)
+        XCTAssertTrue(s.reading.pluggedIn)
+    }
+
+    /// The control rules see what the battery and the charger are doing.
+    func testReadingCarriesThePowerFlow() throws {
+        let s = parse(chargingSample())
+        XCTAssertEqual(try XCTUnwrap(s.reading.batteryPowerW), s.batteryPowerW, accuracy: 0.0001)
+        XCTAssertEqual(s.reading.adapterPowerInW, s.adapterPowerInW)
+        XCTAssertNil(parse([:]).reading.batteryPowerW, "no battery, no battery power")
     }
 
     func testAdapterFromPowerSourcesWhenRegistryEmpty() throws {
@@ -271,6 +298,44 @@ final class BatterySnapshotParserTests: XCTestCase {
         XCTAssertNil(s.adapterPowerInW)
     }
 
+    /// Seen on a Mac17,2: for about a minute after the cable was pulled the registry's telemetry
+    /// still showed 5 W coming in, so ChargeGuard said the adapter was connected.
+    func testTelemetryLaggingBehindAPulledCableIsNotAnAdapter() {
+        var r = sample
+        r["ExternalConnected"] = false
+        r["AppleRawExternalConnected"] = false
+        r["AdapterDetails"] = ["FamilyCode": 0]
+        var telemetry = r["PowerTelemetryData"] as? [String: Any] ?? [:]
+        telemetry["SystemPowerIn"] = 5300
+        telemetry["SystemVoltageIn"] = 19900
+        r["PowerTelemetryData"] = telemetry
+        let live = SMCSensorValues(adapterPowerInW: 0.0004, activeAdapterPort: -1, adapterInputVoltageV: 0.04,
+                                   adapterInputDisabled: false)
+        let s = parse(r, sensors: live)
+        XCTAssertFalse(s.adapterPhysicallyConnected)
+        XCTAssertFalse(s.reading.pluggedIn)
+        XCTAssertNil(s.adapterPowerInW)
+        // Without live sensors the telemetry is the only evidence there is.
+        XCTAssertTrue(parse(r).adapterPhysicallyConnected)
+        XCTAssertTrue(parse(r, sensors: SMCSensorValues(batteryTemperatureC: 30)).adapterPhysicallyConnected)
+    }
+
+    /// macOS bringing the battery down to its limit: the cable is in, nothing is drawn from it.
+    func testMacOSRunningOnTheBatteryWithTheCableInStaysPluggedIn() {
+        var r = chargingSample()
+        r["IsCharging"] = false
+        r["Amperage"] = UInt64(bitPattern: -407)
+        var telemetry = r["PowerTelemetryData"] as? [String: Any] ?? [:]
+        telemetry["SystemPowerIn"] = 0
+        telemetry["SystemVoltageIn"] = 0
+        r["PowerTelemetryData"] = telemetry
+        let s = parse(r, sensors: SMCSensorValues(adapterPowerInW: 0.43, activeAdapterPort: 3,
+                                                  adapterInputVoltageV: 19.99, adapterInputDisabled: false))
+        XCTAssertTrue(s.adapterPhysicallyConnected)
+        XCTAssertTrue(s.externalConnected)
+        XCTAssertEqual(s.adapterPowerInW, 0)
+    }
+
     /// AC-W == 0 is not known to mean "attached" (batt only counts > 0). On a model where 0
     /// means "nothing attached", counting it would pin the plug state to "plugged in".
     func testActivePortZeroDoesNotMarkAdapterConnected() {
@@ -305,6 +370,24 @@ final class BatterySnapshotParserTests: XCTestCase {
         let unknown = parse(sample)
         XCTAssertNil(unknown.reading.lidClosed)
         XCTAssertNil(unknown.reading.systemChargeLimit)
+    }
+
+    func testTheChargeToFullOverrideIsPassedToTheReading() {
+        let state = SystemPowerState(lidClosed: false, chargeLimit: 55, chargingToFull: true)
+        let s = BatterySnapshotParser.parse(registry: sample, system: state, timestamp: fixedDate)
+        XCTAssertEqual(s.macOSChargingToFull, true)
+        XCTAssertEqual(s.reading.macOSChargingToFull, true)
+        XCTAssertNil(parse(sample).reading.macOSChargingToFull, "unknown without system state")
+    }
+
+    /// Readings from a helper older than 1.3.6 have no such field and still decode.
+    func testAReadingWithoutTheOverrideFieldDecodes() throws {
+        let encoded = try JSONEncoder().encode(parse(sample).reading)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        object["macOSChargingToFull"] = nil
+        let decoded = try JSONDecoder().decode(BatteryReading.self,
+                                               from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertNil(decoded.macOSChargingToFull)
     }
 
     func testSystemStateIsKeptWithoutABattery() {

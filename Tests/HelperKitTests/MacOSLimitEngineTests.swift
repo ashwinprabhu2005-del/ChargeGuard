@@ -1,4 +1,5 @@
 import XCTest
+import BatteryKit
 import ChargeCore
 import ChargeGuardShared
 @testable import HelperKit
@@ -88,11 +89,18 @@ final class MacOSLimitEngineTests: XCTestCase {
     func testAMacOSThatIgnoresTheLimitIsReportedAndClears() {
         h.macOSLimit.reloadTakesEffect = false
         let engine = h.start(config: bypassConfig(limit: 60))
+        // macOS may need minutes to apply a changed limit (it did on a 20 W charger): no error before that.
         for _ in 0..<8 {
-            h.clock.advance(by: 10)
+            h.clock.advance(by: 60)
             engine.evaluate(.timer)
         }
-        XCTAssertTrue(engine.status.lastError?.contains("did not pick up the 60%") ?? false, "\(String(describing: engine.status.lastError))")
+        XCTAssertNil(engine.status.lastError, "\(String(describing: engine.status.lastError))")
+        XCTAssertEqual(engine.status.macOSLimit?.verified, false)
+        for _ in 0..<(Int(MacOSLimitManager.verifyTimeout / 60) - 6) {
+            h.clock.advance(by: 60)
+            engine.evaluate(.timer)
+        }
+        XCTAssertTrue(engine.status.lastError?.contains("hasn't applied the 60%") ?? false, "\(String(describing: engine.status.lastError))")
         XCTAssertNotNil(engine.status.macOSLimit?.problem)
 
         h.macOSLimit.reloadTakesEffect = true
@@ -123,11 +131,11 @@ final class MacOSLimitEngineTests: XCTestCase {
 
         // The adapter is back and macOS still ignores the limit: now it is a problem.
         h.policy.decision.adapterEnabled = true
-        for _ in 0..<10 {
-            h.clock.advance(by: 10)
+        for _ in 0..<(Int(MacOSLimitManager.verifyTimeout / 60) + 2) {
+            h.clock.advance(by: 60)
             engine.evaluate(.timer)
         }
-        XCTAssertTrue(engine.status.lastError?.contains("did not pick up") ?? false)
+        XCTAssertTrue(engine.status.lastError?.contains("hasn't applied") ?? false)
         XCTAssertEqual(engine.status.macOSLimit?.waitingForCharger, false)
     }
 

@@ -75,8 +75,8 @@ enum StatusCommand {
     static func printConflictWarningIfNeeded() {
         guard HelperInstallation.conflictingHelperInstalled else { return }
         Output.line()
-        Output.line(Output.bold("Warning: ") + "AlDente's privileged helper is installed. Two tools that control charging")
-        Output.line("will fight over the same settings. Quit AlDente and disable its helper while you use ChargeGuard.")
+        Output.line(Output.bold("Warning: ") + "AlDente is on this Mac. Two tools that control charging will fight over")
+        Output.line("the same settings. Quit AlDente and disable its helper while you use ChargeGuard.")
     }
 }
 

@@ -17,6 +17,8 @@ struct ChargeControlPauseCard: View {
     }
 
     private var controlUsable: Bool { model.isHelperReady && model.config.controlEnabled }
+    /// Without a charging key the only way to stop a charge is to cut the adapter.
+    private var pausesOnBattery: Bool { model.capabilities.limitsViaAdapter }
 
     var body: some View {
         CGCard {
@@ -59,9 +61,11 @@ struct ChargeControlPauseCard: View {
         if let until = pausedUntil {
             let time = until.formatted(date: Calendar.current.isDateInToday(until) ? .omitted : .abbreviated,
                                        time: .shortened)
-            return "Charging is paused until \(time). Your Mac keeps running on adapter power meanwhile."
+            return "Charging is paused until \(time). "
+                + (pausesOnBattery ? "Your Mac runs on its battery meanwhile." : "Your Mac keeps running on adapter power meanwhile.")
         }
         if !model.config.controlEnabled { return "Available while charge control is on." }
-        return "Stop charging for a while without changing your limit. The Mac keeps running on adapter power."
+        return "Stop charging for a while without changing your limit. "
+            + (pausesOnBattery ? "On this Mac that means running on battery power meanwhile." : "The Mac keeps running on adapter power.")
     }
 }

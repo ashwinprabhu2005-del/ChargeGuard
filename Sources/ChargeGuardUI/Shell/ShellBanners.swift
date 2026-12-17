@@ -77,7 +77,7 @@ struct ShellConflictNotice: View {
         } else if model.conflictingToolDetected && !model.conflictNoteDismissed {
             ShellCompactNote(symbol: "exclamationmark.triangle", tint: .orange,
                              text: "AlDente is installed but not running — keep it quit.",
-                             actionTitle: model.isHelperReady ? "Re-apply" : nil,
+                             actionTitle: model.isHelperReady ? (model.reapplyConfirmedAt == nil ? "Re-apply" : "Re-applied ✓") : nil,
                              actionHelp: "Write ChargeGuard's charging settings to the hardware again",
                              action: { model.perform(.reapply) },
                              onDismiss: { model.dismissConflictNote() })

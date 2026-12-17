@@ -253,11 +253,17 @@ public struct ChargeConfig: Codable, Equatable, Sendable {
     /// running on the adapter and the battery rests. The helper sets macOS's limit to
     /// `chargeLimit` (any value below 100%; macOS's own Settings only offers 80–95%).
     public var bypassMode: Bool = false
+    /// Keep macOS from ordering charges to 100% to re-measure the battery (see `GaugeCheckKeys`:
+    /// a hidden powerd setting, effective after a restart). Off by default.
+    public var skipMacOSFullCharges: Bool = false
 
     public init() {}
 
     /// Bypass is in effect: macOS holds the battery at the limit (see `bypassMode`).
     public var bypassActive: Bool { bypassMode && controlEnabled && hasLimit }
+
+    /// The setting that keeps macOS from ordering full charges should be in place.
+    public var skipsMacOSFullCharges: Bool { skipMacOSFullCharges && controlEnabled && hasLimit }
 
     /// Effective charge limit (100 means "no limit").
     public var hasLimit: Bool { chargeLimit < 100 }
@@ -282,7 +288,7 @@ public struct ChargeConfig: Codable, Equatable, Sendable {
         case sailingMode, sailingRange, heatProtection, maxTemperatureC
         case sleepBehavior, preventSleepDuringDischarge, preventSleepDuringCalibration, preventSleepDuringTopUp
         case ledMode, ledIndicateChargeLimit, ledBlinkDuringDischarge, ledOffWhileSleeping
-        case lowPowerMode, lowPowerThreshold, schedules, historyEnabled, bypassMode
+        case lowPowerMode, lowPowerThreshold, schedules, historyEnabled, bypassMode, skipMacOSFullCharges
     }
 
     public init(from decoder: Decoder) throws {
@@ -311,6 +317,7 @@ public struct ChargeConfig: Codable, Equatable, Sendable {
         schedules = (try? c.decodeIfPresent(LossyScheduleList.self, forKey: .schedules))?.entries ?? d.schedules
         historyEnabled = try c.decodeIfPresent(Bool.self, forKey: .historyEnabled) ?? d.historyEnabled
         bypassMode = try c.decodeIfPresent(Bool.self, forKey: .bypassMode) ?? d.bypassMode
+        skipMacOSFullCharges = try c.decodeIfPresent(Bool.self, forKey: .skipMacOSFullCharges) ?? d.skipMacOSFullCharges
     }
 }
 

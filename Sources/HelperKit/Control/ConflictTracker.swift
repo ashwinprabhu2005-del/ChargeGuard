@@ -6,8 +6,8 @@ import Foundation
 /// Two kinds of disagreement are counted: an *external change* (the key was correct after
 /// ChargeGuard's write and later read something else: another battery tool such as
 /// AlDente, or macOS) and a *mismatch* (the key did not read back what was just written).
-/// A key with `threshold` disagreements inside `window` is *contested*: corrections are then
-/// written at most every `backoff`, so two tools never fight every 10 s.
+/// A key that disagreed on `threshold` separate occasions inside `window` is *contested*:
+/// corrections are then written at most every `backoff`, so two tools never fight every 10 s.
 struct ConflictTracker {
     enum Key: String, CaseIterable {
         case charging, adapter, led
@@ -23,6 +23,9 @@ struct ConflictTracker {
     var threshold = 3
     /// While a key is contested, it is rewritten at most this often.
     var backoff: TimeInterval = 5 * 60
+    /// Disagreements closer together than this are one episode: moving a charger makes the SMC
+    /// disagree several times within a second.
+    var episodeGap: TimeInterval = 5
 
     private var events: [Key: [(at: Date, kind: Kind)]] = [:]
     private var lastWrite: [Key: Date] = [:]
@@ -36,7 +39,20 @@ struct ConflictTracker {
         recent(key, now: now).filter { kind == nil || $0.kind == kind }.count
     }
 
-    func isContested(_ key: Key, now: Date) -> Bool { count(key, now: now) >= threshold }
+    /// Separate occasions (see `episodeGap`) on which the key disagreed inside the window, in
+    /// any way or as `kind`.
+    func episodes(_ key: Key, kind: Kind? = nil, now: Date) -> Int {
+        let times = recent(key, now: now).filter { kind == nil || $0.kind == kind }.map(\.at).sorted()
+        var count = 0
+        var previous: Date?
+        for time in times {
+            if previous.map({ time.timeIntervalSince($0) >= episodeGap }) ?? true { count += 1 }
+            previous = time
+        }
+        return count
+    }
+
+    func isContested(_ key: Key, now: Date) -> Bool { episodes(key, now: now) >= threshold }
 
     /// False while `key` is contested and was written less than `backoff` ago. A clock that
     /// moved backwards never blocks a write.

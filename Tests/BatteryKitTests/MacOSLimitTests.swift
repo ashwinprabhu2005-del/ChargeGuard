@@ -167,8 +167,16 @@ final class MacOSLimitTests: XCTestCase {
         XCTAssertEqual(macOS.reloads, 2, "the reload signal is sent again partway through")
         XCTAssertNil(m.problem)
 
+        // macOS applies a changed limit at its next battery event: five minutes on a 20 W charger. Not an error yet.
+        for minutes in [1.0, 2, 5, 9, 14] {
+            m.update(wanted: 60, now: at(minutes * 60))
+            XCTAssertNil(m.problem, "still pending after \(minutes) min: \(String(describing: m.problem))")
+            XCTAssertFalse(m.status.verified)
+        }
+        XCTAssertEqual(warnings.count, 0)
+
         m.update(wanted: 60, now: at(MacOSLimitManager.verifyTimeout + 1))
-        XCTAssertTrue(m.problem?.contains("did not pick up the 60%") ?? false, "\(String(describing: m.problem))")
+        XCTAssertTrue(m.problem?.contains("hasn't applied the 60%") ?? false, "\(String(describing: m.problem))")
         XCTAssertFalse(m.status.verified)
         XCTAssertEqual(warnings.count, 1)
 
@@ -181,6 +189,44 @@ final class MacOSLimitTests: XCTestCase {
         m.update(wanted: 60, now: at(MacOSLimitManager.verifyTimeout + MacOSLimitManager.retryInterval + 2))
         XCTAssertGreaterThan(macOS.writes.count, writes)
         m.update(wanted: 60, now: at(MacOSLimitManager.verifyTimeout + MacOSLimitManager.retryInterval + 12))
+        XCTAssertTrue(m.status.verified)
+        XCTAssertNil(m.problem)
+    }
+
+    /// While macOS recalibrates the gauge it suspends the limit to charge to full: that is not a
+    /// limit macOS failed to apply, and the wait starts over when it is done.
+    func testALimitSuspendedForARecalibrationIsNotReportedAsMissing() {
+        macOS.reloadTakesEffect = false
+        let m = manager()
+        m.update(wanted: 60, now: at(0))
+        for hours in [0.5, 1, 2, 3] {
+            m.update(wanted: 60, suspendedByMacOS: true, now: at(hours * 3600))
+            XCTAssertNil(m.problem, "suspended after \(hours) h: \(String(describing: m.problem))")
+        }
+        XCTAssertEqual(warnings.count, 0)
+        let end = 3 * 3600 + 60.0
+        m.update(wanted: 60, now: at(end + MacOSLimitManager.verifyTimeout - 120))
+        XCTAssertNil(m.problem, "macOS gets the full wait again after the recalibration")
+        m.update(wanted: 60, now: at(end + MacOSLimitManager.verifyTimeout + 60))
+        XCTAssertTrue(m.problem?.contains("hasn't applied the 60%") ?? false, "\(String(describing: m.problem))")
+        XCTAssertFalse(m.problem?.contains("battery power instead") ?? true, "nothing switches to battery power")
+    }
+
+    /// Every look at the enforced limits runs `pmset`: a limit macOS takes minutes to apply is checked
+    /// less often after the first minute, and is still noticed promptly once it is listed.
+    func testAPendingLimitIsCheckedLessOftenAfterTheFirstMinute() {
+        macOS.reloadTakesEffect = false
+        let m = manager()
+        m.update(wanted: 60, now: at(0))
+        for second in stride(from: 10.0, through: 60, by: 10) { m.update(wanted: 60, now: at(second)) }
+        let afterFirstMinute = macOS.activeReads
+        for second in stride(from: 70.0, through: 370, by: 10) { m.update(wanted: 60, now: at(second)) }
+        XCTAssertLessThanOrEqual(macOS.activeReads - afterFirstMinute, 11,
+                                 "\(macOS.activeReads - afterFirstMinute) looks in five minutes")
+        XCTAssertNil(m.problem)
+
+        macOS.active = [60, 60]                 // macOS applies it at its next battery event
+        for second in stride(from: 380.0, through: 420, by: 10) { m.update(wanted: 60, now: at(second)) }
         XCTAssertTrue(m.status.verified)
         XCTAssertNil(m.problem)
     }
@@ -279,7 +325,7 @@ final class MacOSLimitTests: XCTestCase {
         m.update(wanted: 60, chargerVisible: false, now: at(0))
         m.update(wanted: 60, chargerVisible: true, now: at(10))
         m.update(wanted: 60, chargerVisible: true, now: at(10 + MacOSLimitManager.verifyTimeout + 1))
-        XCTAssertTrue(m.problem?.contains("did not pick up") ?? false)
+        XCTAssertTrue(m.problem?.contains("hasn't applied") ?? false)
         XCTAssertFalse(m.status.waitingForCharger)
     }
 

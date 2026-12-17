@@ -47,8 +47,9 @@ struct EvaluationContext {
     let previousLimit: Int?
 
     /// Bypass is holding the limit: macOS's own Charge Limit stops the charge at the limit and
-    /// the Mac keeps running on the adapter, so ChargeGuard leaves the adapter alone. False in
-    /// bypass's fallback (see `ControllerState.nativeHoldFailed`), where the adapter is cut.
+    /// the Mac keeps running on the adapter. ChargeGuard then never switches the Mac to battery
+    /// power by itself — not when macOS charges past the limit either (see `MacOSCharging`);
+    /// only the user's own Discharge, Pause and Calibration do.
     let nativeHold: Bool
 
     /// Smallest hysteresis (percentage points below the limit) used in adapter mode.
@@ -57,7 +58,7 @@ struct EvaluationContext {
     init(config rawConfig: ChargeConfig, state: ControllerState, reading: BatteryReading,
          capabilities: HardwareCapabilities, now: Date) {
         var config = rawConfig.validated()
-        let nativeHold = capabilities.limitsViaAdapter && config.bypassActive && !state.nativeHoldFailed
+        let nativeHold = capabilities.limitsViaAdapter && config.bypassActive
         if nativeHold {
             // macOS holds the battery at the limit, by the percentage macOS shows: no band to
             // drift in, and nothing for sailing or the hardware percentage to change.
@@ -126,6 +127,9 @@ struct Outcome: Equatable {
     var led: LEDActivity
     /// Which "keep the Mac awake" preference applies to this outcome.
     var wake: WakeReason = .none
+    /// False for a `.charging` outcome that isn't heading for the limit (the battery is already
+    /// there or above), so "prevent sleep until the limit is reached" doesn't apply.
+    var keepsAwakeUntilLimit = true
 }
 
 /// The state the MagSafe LED should express; `OutputPolicy` maps it to a colour according

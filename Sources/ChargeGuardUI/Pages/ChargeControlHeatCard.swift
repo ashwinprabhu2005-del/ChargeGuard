@@ -53,6 +53,9 @@ struct ChargeControlHeatCard: View {
 
     private var note: String {
         guard on else { return "Heat protection deactivated." }
+        if model.bypassInForce {
+            return "Not used while Bypass is on (calibration keeps it): pausing a charge would mean running the Mac on its battery. macOS manages the charging temperature itself."
+        }
         let now = String(format: "%.1f", model.battery.temperatureC)
         return "Charging pauses while the battery is at \(maxTemp) °C or warmer and resumes once it has cooled to \(maxTemp - Self.hysteresis) °C. The battery is \(now) °C right now."
     }

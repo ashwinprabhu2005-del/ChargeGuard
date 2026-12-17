@@ -19,8 +19,8 @@ public enum CGTheme {
     public static func color(for mode: ControlMode) -> Color {
         switch mode {
         case .charging, .topUp, .full: return charging
-        case .discharging: return discharging
-        case .limitReached, .sailing, .paused: return paused
+        case .discharging, .lowering, .weakAdapter: return discharging
+        case .limitReached, .resting, .sailing, .paused: return paused
         case .heatProtection: return heat
         case .calibrating: return .purple
         case .disabled, .unsupported, .onBattery: return .secondary
@@ -32,7 +32,9 @@ public enum CGTheme {
         case .charging, .topUp: return "bolt.fill"
         case .full: return "checkmark"
         case .discharging: return "minus"
-        case .limitReached, .paused: return "pause.fill"
+        case .lowering: return "arrow.down"
+        case .weakAdapter: return "exclamationmark.triangle.fill"
+        case .limitReached, .resting, .paused: return "pause.fill"
         case .sailing: return "sailboat.fill"
         case .heatProtection: return "flame.fill"
         case .calibrating: return "slider.horizontal.3"

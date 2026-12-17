@@ -65,6 +65,28 @@ public struct ProgressWatch: Codable, Equatable, Sendable {
     }
 }
 
+/// Timing of a charger that can't power the Mac by itself: the battery supplies power although
+/// the adapter is plugged in (see `AdapterShortfallRule`). Kept only while that is the case or
+/// just ended.
+public struct AdapterShortfall: Codable, Equatable, Sendable {
+    /// Whether the battery was supplying at the last evaluation (the state `since` is timing).
+    public var draining: Bool
+    /// Since when that has held without interruption.
+    public var since: Date
+    /// Last evaluation that confirmed it (updated about once a minute). A long gap (sleep, helper
+    /// not running) restarts the timing.
+    public var checkedAt: Date
+    /// The battery has been supplying long enough to call the charger too weak.
+    public var isShort: Bool
+
+    public init(draining: Bool, since: Date, checkedAt: Date, isShort: Bool = false) {
+        self.draining = draining
+        self.since = since
+        self.checkedAt = checkedAt
+        self.isShort = isShort
+    }
+}
+
 /// High-level mode, for display and decision logging.
 public enum ControlMode: String, Codable, CaseIterable, Sendable {
     case disabled         // master switch off: macOS default charging
@@ -72,6 +94,9 @@ public enum ControlMode: String, Codable, CaseIterable, Sendable {
     case onBattery        // adapter not connected
     case charging         // charging toward the limit
     case limitReached     // holding at the limit, charging inhibited
+    case resting          // Bypass: macOS isn't charging the battery below the limit, the adapter powers the Mac
+    case lowering         // Bypass: the battery is above the limit, macOS runs the Mac on it to bring it down
+    case weakAdapter      // plugged in, but the charger can't power the Mac: the battery supplies too
     case sailing          // within sailing band, charging inhibited until lower bound
     case heatProtection   // charging inhibited because the battery is hot
     case paused           // charging paused by the user / schedule
@@ -87,6 +112,9 @@ public enum ControlMode: String, Codable, CaseIterable, Sendable {
         case .onBattery: return "On battery"
         case .charging: return "Charging"
         case .limitReached: return "Limit reached"
+        case .resting: return "Resting"
+        case .lowering: return "Lowering"
+        case .weakAdapter: return "Weak adapter"
         case .sailing: return "Sailing"
         case .heatProtection: return "Heat protection"
         case .paused: return "Charging paused"
@@ -138,10 +166,13 @@ public struct ControllerState: Codable, Equatable, Sendable {
     public var automaticDischargeSuppressed: Bool = false
     /// Progress supervision of the running discharge / calibration step (nil when idle).
     public var progressWatch: ProgressWatch? = nil
-    /// Bypass safety net: the battery kept charging past the limit although macOS's Charge
-    /// Limit should have held it, so the limit is held by cutting the adapter (adapter mode)
-    /// until the battery has come down a full band, the adapter is replugged, or bypass ends.
-    public var nativeHoldFailed: Bool = false
+    /// Bypass: since when the battery has been seen not charging while plugged in (nil: it
+    /// charges, or the question doesn't apply). After a short while without charge macOS counts
+    /// as holding the battery where it is, even when that is a little below the limit.
+    public var notChargingSince: Date? = nil
+    /// A charger that can't power the Mac by itself, being timed (nil: it covers the Mac, or the
+    /// question doesn't apply).
+    public var adapterShortfall: AdapterShortfall? = nil
 
     public init() {}
 
@@ -149,7 +180,7 @@ public struct ControllerState: Codable, Equatable, Sendable {
         case topUpActive, dischargeActive, dischargeIsAutomatic, calibration, lastCalibrationDate
         case sailingHold, heatHold, pauseChargingUntil, appliedChargingEnabled, appliedAdapterEnabled
         case appliedLED, lastChargingToggleAt, wasPluggedIn, lastScheduleFire, appliedLowPowerMode
-        case lastMode, lastLimit, automaticDischargeSuppressed, progressWatch, nativeHoldFailed
+        case lastMode, lastLimit, automaticDischargeSuppressed, progressWatch, notChargingSince, adapterShortfall
     }
 
     public init(from decoder: Decoder) throws {
@@ -173,6 +204,7 @@ public struct ControllerState: Codable, Equatable, Sendable {
         lastLimit = try c.decodeIfPresent(Int.self, forKey: .lastLimit)
         automaticDischargeSuppressed = try c.decodeIfPresent(Bool.self, forKey: .automaticDischargeSuppressed) ?? false
         progressWatch = try? c.decodeIfPresent(ProgressWatch.self, forKey: .progressWatch)
-        nativeHoldFailed = try c.decodeIfPresent(Bool.self, forKey: .nativeHoldFailed) ?? false
+        notChargingSince = try c.decodeIfPresent(Date.self, forKey: .notChargingSince)
+        adapterShortfall = try? c.decodeIfPresent(AdapterShortfall.self, forKey: .adapterShortfall)
     }
 }

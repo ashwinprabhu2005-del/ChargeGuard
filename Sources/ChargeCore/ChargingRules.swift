@@ -43,8 +43,9 @@ enum DischargeRule {
             events.append(.dischargeFinished(ctx.percent))
             return nil
         }
-        if state.dischargeIsAutomatic && !ctx.config.automaticDischarge {
-            // The user turned automatic discharge off while it was running: stop quietly.
+        if state.dischargeIsAutomatic && (!ctx.config.automaticDischarge || ctx.nativeHold) {
+            // The user turned automatic discharge off while it was running, or Bypass took over
+            // (macOS brings the battery down itself then): stop quietly.
             finish(&state)
             return nil
         }
@@ -95,6 +96,14 @@ enum HeatRule {
     /// whether charging must be held off because the battery is too warm.
     static func holdsCharging(_ ctx: EvaluationContext, state: inout ControllerState,
                               events: inout [ControlEvent]) -> Bool {
+        // Bypass: without a charging key a charge can only be paused by cutting the adapter, which
+        // runs the Mac on the battery, and ChargeGuard never does that by itself then (macOS
+        // manages the charging temperature). Calibration keeps its heat pause: the user starts
+        // it, and it runs on battery for hours anyway.
+        if ctx.nativeHold && state.calibration == nil {
+            state.heatHold = false
+            return false
+        }
         let temperature = ctx.reading.temperatureC
         guard ctx.config.heatProtection else {
             if state.heatHold {
@@ -129,13 +138,16 @@ enum LimitRule {
 
         guard config.hasLimit else { return noLimit(ctx, state: &state) }
 
-        BypassWatch.update(ctx, state: &state)
-
         if startsAutomaticDischarge(ctx, state: state) {
             state.dischargeActive = true
             state.dischargeIsAutomatic = true
             events.append(.dischargeStarted(automatic: true))
             if let outcome = DischargeRule.evaluate(ctx, state: &state, events: &events) { return outcome }
+        }
+
+        if let outcome = MacOSCharging.pastTheLimit(ctx) {
+            state.sailingHold = false
+            return outcome
         }
 
         if percent >= limit {
@@ -158,7 +170,13 @@ enum LimitRule {
         }
 
         state.sailingHold = false
-        if ctx.previousMode == .limitReached || ctx.previousMode == .sailing {
+        if BypassRest.isResting(ctx, state: state) {
+            // Bypass: macOS holds the battery a little under the limit and doesn't charge it. Nothing is
+            // inhibited or cut; the Mac runs on the adapter. Not "charging", so no reason to keep it awake.
+            return Outcome(chargingEnabled: true, mode: .resting,
+                           message: StatusText.bypassResting(limit: limit, now: percent), led: .holding)
+        }
+        if [.limitReached, .sailing, .resting, .lowering].contains(ctx.previousMode) {
             events.append(.chargingResumed(percent))
         }
         return Outcome(chargingEnabled: true, mode: .charging, message: chargingMessage(to: limit, ctx),
@@ -194,23 +212,24 @@ enum LimitRule {
         return config.sailingMode && state.sailingHold && ctx.percent > config.sailingLowerBound
     }
 
-    /// Bypass at (or above) the limit: macOS holds the battery and the adapter powers the Mac.
-    /// Nothing is being charged then, so there is nothing for heat protection to pause — and
-    /// pausing would cut the adapter, which runs the Mac on the battery for no benefit.
-    static func bypassRests(_ ctx: EvaluationContext, state: ControllerState) -> Bool {
-        ctx.config.hasLimit && ctx.nativeHold && !state.nativeHoldFailed && ctx.percent >= ctx.limit
-    }
-
     private static func holdAtLimit(_ limit: Int, _ ctx: EvaluationContext, state: ControllerState) -> Outcome {
-        if ctx.nativeHold && !state.nativeHoldFailed {
+        if ctx.nativeHold {
             // Bypass: macOS's Charge Limit stops the charge here. Nothing is inhibited and the
             // adapter stays on, so the Mac runs on it while the battery rests.
             // Two or more points above the limit macOS is still bringing the battery down (the
-            // Mac runs on battery meanwhile); one point is the normal overshoot of a hold.
-            let message = ctx.percent >= limit + 2
-                ? StatusText.bypassLowering(limit: limit, now: ctx.percent)
-                : StatusText.bypassHold(limit: limit)
-            return Outcome(chargingEnabled: true, mode: .limitReached, message: message, led: .holding)
+            // Mac runs on battery meanwhile); one point is the normal overshoot of a hold, unless
+            // it is the last point of such a way down.
+            // An unknown battery power counts as draining: that is what macOS does up there.
+            let draining = ctx.reading.batteryPowerW.map { $0 <= AdapterShortfallRule.drainingW } ?? true
+            let lastPointDown = ctx.previousMode == .lowering && ctx.percent > limit
+                && AdapterShortfallRule.isDraining(ctx.reading)
+            if ctx.percent >= limit + MacOSCharging.overshoot || lastPointDown {
+                let message = draining ? StatusText.bypassLowering(limit: limit, now: ctx.percent)
+                                       : StatusText.bypassAboveLimit(limit: limit, now: ctx.percent)
+                return Outcome(chargingEnabled: true, mode: .lowering, message: message, led: .holding)
+            }
+            return Outcome(chargingEnabled: true, mode: .limitReached, message: StatusText.bypassHold(limit: limit),
+                           led: .holding)
         }
         let message = ctx.capabilities.limitsViaAdapter
             ? StatusText.adapterHold(limit: limit, resumesAt: ctx.config.sailingLowerBound)
@@ -222,6 +241,7 @@ enum LimitRule {
     /// mode to sleep (see `EvaluationContext.lidClosed`).
     private static func startsAutomaticDischarge(_ ctx: EvaluationContext, state: ControllerState) -> Bool {
         ctx.config.automaticDischarge
+            && !ctx.nativeHold
             && ctx.capabilities.supportsDischarge
             && !state.automaticDischargeSuppressed
             && !ctx.lidClosed
@@ -235,14 +255,17 @@ enum LimitRule {
     private static func reportsLimitReached(_ ctx: EvaluationContext, events: [ControlEvent]) -> Bool {
         let heldAtSameLimit = (ctx.previousMode == .limitReached || ctx.previousMode == .sailing)
             && ctx.previousLimit == ctx.limit
-        let cameDownFromAbove = ctx.previousMode == .discharging
+        let cameDownFromAbove = ctx.previousMode == .discharging || ctx.previousMode == .lowering
+        // Bypass well above the limit (a lowered limit, or after macOS charged to full): macOS
+        // is still bringing the battery down, nothing has been reached.
+        let beingLowered = ctx.nativeHold && ctx.percent >= ctx.limit + MacOSCharging.overshoot
         let alreadyReported = events.contains { event in
             switch event {
             case .dischargeFinished, .calibrationFinished: return true
             default: return false
             }
         }
-        return !heldAtSameLimit && !cameDownFromAbove && !alreadyReported
+        return !heldAtSameLimit && !cameDownFromAbove && !beingLowered && !alreadyReported
     }
 
     /// Debounce: once charging was turned off because the limit was reached, it is not turned
@@ -252,7 +275,7 @@ enum LimitRule {
     /// charging off, never touches the adapter, and user commands bypass it by clearing
     /// `lastChargingToggleAt`. A changed limit (via `setConfig`) also bypasses it.
     static func debounceHoldsChargingOff(_ ctx: EvaluationContext, state: ControllerState) -> Bool {
-        guard ctx.previousMode == .limitReached,
+        guard ctx.previousMode == .limitReached || ctx.previousMode == .weakAdapter,
               ctx.previousLimit == ctx.limit,
               state.appliedChargingEnabled == false,
               let toggledAt = state.lastChargingToggleAt else { return false }
@@ -263,26 +286,77 @@ enum LimitRule {
 }
 
 
-/// Safety net of bypass. ChargeGuard only asks macOS to hold the limit (the app sets macOS's
-/// Charge Limit); it cannot see whether that works. A battery that is still charging
-/// `overshoot` points above the limit proves it doesn't (the app isn't running, macOS ignored
-/// the request, the setting was changed). The limit is then held the old way, by cutting the
-/// adapter, until the battery has come down a full band and macOS gets another chance.
-enum BypassWatch {
-    /// Points above the limit at which a battery that is still charging counts as not held.
-    static let overshoot = 2
+/// Bypass below the limit. macOS holds the battery at its limit and doesn't top it up by itself
+/// when the level slips a little under it (the gauge re-adjusts after a long rest: shown 60%
+/// became 58% overnight with no current flowing); plugging the adapter in again makes it charge.
+/// Whether macOS really charges is visible in the reading: a battery that isn't charging for a
+/// while is resting, and "Charging to 60%" would be wrong — and, with "prevent sleep until the
+/// limit is reached", would keep the Mac awake for a charge that never comes.
+enum BypassRest {
+    /// How long the battery must have been seen not charging before it counts as resting: macOS
+    /// needs a moment to start charging after the adapter is plugged in or the Mac wakes up.
+    static let delay: TimeInterval = 120
 
+    /// The adapter is plugged in with its input on, and macOS isn't charging the battery right
+    /// now. While ChargeGuard itself holds the input off (heat protection, discharge) the
+    /// reading says nothing about macOS, so this is false then. So it is while the battery
+    /// supplies the Mac: that is not rest (see `AdapterShortfallRule`).
+    static func notCharging(_ ctx: EvaluationContext) -> Bool {
+        ctx.plugSignalTrusted && ctx.reading.pluggedIn && !ctx.reading.isCharging
+            && !AdapterShortfallRule.isDraining(ctx.reading)
+    }
+
+    /// Whether this evaluation can tell if macOS is holding: Bypass is in charge of the limit and
+    /// nothing else (Top Up, discharge, calibration, a pause, a heat hold, macOS charging to
+    /// full) is why it is or isn't charging.
+    private static func observes(_ ctx: EvaluationContext, state: ControllerState) -> Bool {
+        ctx.nativeHold && ctx.reading.macOSChargingToFull != true
+            && !state.topUpActive && !state.dischargeActive && state.calibration == nil
+            && state.pauseChargingUntil == nil && !state.heatHold
+    }
+
+    /// Housekeeping: starts the clock when the battery is first seen not charging and stops it
+    /// when it charges, when the adapter is plugged or unplugged, or when it can't be told.
     static func update(_ ctx: EvaluationContext, state: inout ControllerState) {
-        guard ctx.capabilities.limitsViaAdapter, ctx.config.bypassActive else {
-            state.nativeHoldFailed = false
+        guard observes(ctx, state: state), notCharging(ctx), !ctx.plugStateChanged else {
+            state.notChargingSince = nil
             return
         }
-        if state.nativeHoldFailed {
-            if ctx.percent <= ctx.limit - EvaluationContext.adapterModeMinimumBand || ctx.plugStateChanged {
-                state.nativeHoldFailed = false
-            }
-        } else if ctx.percent >= ctx.limit + overshoot && ctx.reading.isCharging {
-            state.nativeHoldFailed = true
+        // A clock that moved backwards must not leave the start in the future.
+        if let since = state.notChargingSince, since <= ctx.now { return }
+        state.notChargingSince = ctx.now
+    }
+
+    /// The battery is under the limit and macOS has not been charging it for `delay`.
+    static func isResting(_ ctx: EvaluationContext, state: ControllerState) -> Bool {
+        guard ctx.percent < ctx.limit, observes(ctx, state: state), notCharging(ctx),
+              let since = state.notChargingSince else { return false }
+        return ctx.now.timeIntervalSince(since) >= delay
+    }
+}
+
+/// Bypass while macOS charges past the limit. ChargeGuard does not step in: cutting the adapter
+/// would run the Mac on the battery, and while macOS recalibrates the gauge it would only undo
+/// that, so macOS would start over every time the adapter came back (a loop of small charge
+/// cycles). It says what is going on instead.
+enum MacOSCharging {
+    /// Points above the limit at which macOS clearly isn't holding the battery there (one point
+    /// is a normal overshoot).
+    static let overshoot = 2
+
+    static func pastTheLimit(_ ctx: EvaluationContext) -> Outcome? {
+        guard ctx.nativeHold else { return nil }
+        if ctx.reading.macOSChargingToFull == true {
+            // The gauge recalibration: macOS charges to full over any limit and restores it afterwards.
+            let restingAtFull = ctx.isFull && !ctx.reading.isCharging
+            return Outcome(chargingEnabled: true, mode: restingAtFull ? .full : .charging,
+                           message: restingAtFull ? StatusText.macOSRecalibratingAtFull(limit: ctx.limit)
+                                                  : StatusText.macOSChargingToFull(limit: ctx.limit),
+                           led: .chargingIfDrawing, keepsAwakeUntilLimit: ctx.percent < ctx.limit)
         }
+        guard ctx.percent >= ctx.limit + overshoot, ctx.reading.isCharging else { return nil }
+        return Outcome(chargingEnabled: true, mode: .charging,
+                       message: StatusText.bypassNotHeld(limit: ctx.limit, now: ctx.percent),
+                       led: .chargingIfDrawing, keepsAwakeUntilLimit: false)
     }
 }

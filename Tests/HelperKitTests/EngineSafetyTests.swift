@@ -35,11 +35,40 @@ final class EngineSafetyTests: XCTestCase {
         XCTAssertTrue(status.adapterEnabled)
         XCTAssertTrue(status.lastError?.contains("Another program changed the adapter input (CHIE) setting") ?? false,
                       status.lastError ?? "nil")
-        XCTAssertTrue(status.lastError?.contains("AlDente's helper is installed") ?? false)
+        XCTAssertTrue(status.lastError?.contains("AlDente is running") ?? false)
 
         h.clock.advance(by: 11 * 60)
         engine.evaluate(.timer)
         XCTAssertNil(engine.status.lastError, "the warning clears once things stay quiet")
+    }
+
+    /// Pulling the cable makes the SMC report the adapter input as off: that is not another tool, and no
+    /// "AlDente changed it" banner may stay for ten minutes (seen on a real Mac after an unplug).
+    func testUnpluggingTheCableIsNotMistakenForAnotherTool() {
+        h.conflictingTool = "AlDente"
+        let engine = h.start()
+        h.clock.advance(by: 60)
+        h.battery.current = .preview(percent: 55, charging: false, plugged: false)
+        h.hardware.adapter = false           // what the SMC reports with the cable out
+        engine.evaluate(.powerSource)
+        XCTAssertNil(engine.status.lastError, engine.status.lastError ?? "nil")
+        XCTAssertFalse(h.logs.contains("external change detected"))
+        XCTAssertFalse(h.logs.contains("read-back mismatch"))
+
+        // Plugged in again: the reading is still unreliable for a moment ...
+        h.clock.advance(by: 10)
+        h.battery.current = .preview(percent: 55, charging: false, plugged: true)
+        h.hardware.adapter = false
+        engine.evaluate(.powerSource)
+        XCTAssertNil(engine.status.lastError, engine.status.lastError ?? "nil")
+
+        // ... but once it has settled, another program's change is reported again.
+        h.clock.advance(by: HelperEngine.plugSettleTime + 1)
+        engine.evaluate(.timer)
+        h.hardware.adapter = false
+        engine.evaluate(.timer)
+        XCTAssertTrue(engine.status.lastError?.contains("Another program changed the adapter input") ?? false,
+                      engine.status.lastError ?? "nil")
     }
 
     func testChargingReEnabledElsewhereIsInhibitedAgainAtTheLimit() {
@@ -61,10 +90,10 @@ final class EngineSafetyTests: XCTestCase {
         XCTAssertNil(status.state.appliedChargingEnabled)
     }
 
-    func testStartupWarnsAboutAnInstalledConflictingTool() {
+    func testStartupWarnsAboutARunningConflictingTool() {
         h.conflictingTool = "AlDente"
         h.start()
-        XCTAssertTrue(h.logs.contains("AlDente's privileged helper is installed"))
+        XCTAssertTrue(h.logs.contains("AlDente is running"))
     }
 
     // MARK: Sleep

@@ -11,6 +11,13 @@ extension AppModel {
     /// The helper's view of macOS's Charge Limit (nil from a helper older than 1.3.0).
     var macOSLimit: MacOSLimitStatus? { helperStatus?.macOSLimit }
 
+    /// Bypass is what holds the limit on this Mac. ChargeGuard then never switches the Mac to
+    /// battery power by itself, so automatic discharge, sailing and heat protection don't act.
+    var bypassInForce: Bool { capabilities.limitsViaAdapter && config.bypassActive }
+
+    /// macOS is charging to full over the limit to recalibrate the battery (helper 1.3.6+).
+    var macOSChargingToFull: Bool { helperStatus?.reading?.macOSChargingToFull == true }
+
     /// Whether Bypass can be turned on: firmware without a charging key (where the limit is
     /// otherwise held by cutting the adapter), a macOS Charge Limit the helper can drive, and a
     /// helper that knows about it.
@@ -35,5 +42,9 @@ extension AppModel {
 
     func setBypass(_ on: Bool) {
         updateConfig { $0.bypassMode = on }
+    }
+
+    func setSkipMacOSFullCharges(_ on: Bool) {
+        updateConfig { $0.skipMacOSFullCharges = on }
     }
 }

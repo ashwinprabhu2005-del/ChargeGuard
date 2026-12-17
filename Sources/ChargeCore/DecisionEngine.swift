@@ -11,10 +11,14 @@ import ChargeGuardShared
 ///  6. pause                   → charging off until the pause ends
 ///  7. on battery              → charging held off at/above the limit (adapter may be
 ///                                connected while the Mac sleeps), otherwise allowed
-///  8. heat protection         → charging off while hot (with hysteresis); not while Bypass
-///                                rests at the limit (nothing is charging, the adapter stays on)
-///  9. limit / sailing / automatic discharge / debounce
+///  8. heat protection         → charging off while hot (with hysteresis); not with Bypass, where
+///                                ChargeGuard never switches the Mac to battery power by itself
+///  9. limit / sailing / automatic discharge / debounce (with Bypass: macOS holds the limit,
+///                                and charging past it is only reported)
 /// 10. limit 100%              → plain charging
+///
+/// The outcome of 9 and 10 is restated as "weak adapter" while the battery has been supplying
+/// the Mac although it is plugged in (`AdapterShortfallRule`).
 enum DecisionEngine {
     static func decide(_ ctx: EvaluationContext, state: inout ControllerState,
                        events: inout [ControlEvent]) -> Outcome {
@@ -57,15 +61,14 @@ enum DecisionEngine {
             return Outcome(chargingEnabled: !holds, mode: .onBattery, message: StatusText.onBattery, led: .holding)
         }
 
-        // 8. Not while Bypass rests at the limit: macOS isn't charging then, so there is nothing to
-        //    pause, and pausing would cut the adapter (the Mac would run on the battery for nothing).
-        if !LimitRule.bypassRests(ctx, state: state),
-           HeatRule.holdsCharging(ctx, state: &state, events: &events) {
+        // 8. (Not with Bypass: see `HeatRule`.)
+        if HeatRule.holdsCharging(ctx, state: &state, events: &events) {
             return Outcome(chargingEnabled: false, mode: .heatProtection,
                            message: StatusText.batteryHot(ctx.reading.temperatureC), led: .holding)
         }
 
-        // 9. / 10.
-        return LimitRule.evaluate(ctx, state: &state, events: &events)
+        // 9. / 10. (With a charger that can't keep up, the status says so.)
+        let outcome = LimitRule.evaluate(ctx, state: &state, events: &events)
+        return AdapterShortfallRule.apply(to: outcome, ctx, state: state)
     }
 }

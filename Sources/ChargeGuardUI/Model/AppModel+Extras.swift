@@ -124,8 +124,8 @@ extension AppModel {
             return m
         }
         let capacity = Double(b.maxCapacitymAh)
-        if mode == .discharging {
-            // Energy above the target over the current drain.
+        if mode == .discharging || mode == .lowering {
+            // Energy above the target over the current drain (nil while nothing drains yet).
             let watts = -b.batteryPowerW
             guard p > dischargeTarget, watts > 0.5, capacity > 0, b.voltageV > 0 else { return nil }
             let wh = Double(p - dischargeTarget) / 100 * capacity * b.voltageV / 1000
@@ -230,7 +230,16 @@ extension AppModel {
             ? MacOSLimitStatus(supported: true, wanted: bypass ? limit : nil, active: bypass ? [limit, limit] : [],
                                verified: bypass, managed: bypass, originalLimit: bypass ? 100 : nil)
             : MacOSLimitStatus(supported: false)
+        status.fullChargeSkip = FullChargeSkipStatus()
         helperStatus = status
+    }
+
+    /// Preview models only: "Skip macOS's full charges" on, waiting for a restart or in force.
+    public func setPreviewFullChargeSkip(needsRestart: Bool) {
+        guard isPreview else { return }
+        config.skipMacOSFullCharges = true
+        helperStatus?.config.skipMacOSFullCharges = true
+        helperStatus?.fullChargeSkip = FullChargeSkipStatus(stored: true, needsRestart: needsRestart)
     }
 
     /// Preview models only: style `lastError` as a refusal ("Not now") or a failure.

@@ -66,6 +66,7 @@ enum OutputPolicy {
         case .topUp: byActivity = config.preventSleepDuringTopUp
         }
         let untilLimit = config.sleepBehavior == .preventSleepUntilLimit && outcome.mode == .charging
+            && outcome.keepsAwakeUntilLimit
         return byActivity || untilLimit
     }
 

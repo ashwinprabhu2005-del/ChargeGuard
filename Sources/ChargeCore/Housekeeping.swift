@@ -13,6 +13,8 @@ enum Housekeeping {
         expirePause(ctx, state: &state, events: &events)
         endTopUpOnUnplug(ctx, state: &state, events: &events)
         releaseDischargeSuppression(ctx, state: &state)
+        BypassRest.update(ctx, state: &state)
+        AdapterShortfallRule.update(ctx, state: &state)
         if !state.dischargeActive && state.calibration == nil { state.progressWatch = nil }
     }
 

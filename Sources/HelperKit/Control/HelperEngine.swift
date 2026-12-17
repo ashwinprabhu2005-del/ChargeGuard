@@ -45,6 +45,8 @@ final class HelperEngine: HelperRequestHandling {
     let lowPower: LowPowerModeManager
     /// macOS's own Charge Limit, set for Bypass.
     let macOSLimit: MacOSLimitManager
+    /// Keeps macOS from ordering full charges, when the user asked for that.
+    let gaugeCheck: GaugeCheckManager
     var logger: HelperLogger { env.logger }
 
     private let queueKey = DispatchSpecificKey<UInt8>()
@@ -80,6 +82,13 @@ final class HelperEngine: HelperRequestHandling {
     var evaluationPending = false
     var sleepPhase = SleepPhase.awake
     var evaluationsWhileAsleep = 0
+    /// Whether an adapter was physically connected at the previous evaluation, and when that last changed.
+    var adapterWasConnected: Bool?
+    var adapterChangedAt: Date?
+
+    /// For this long after a plug or unplug the SMC's adapter-input reading means nothing (see
+    /// `HardwareActuator.apply(adapterSettled:)`).
+    static let plugSettleTime: TimeInterval = 30
     /// Why the latest discharge/calibration was ended automatically (see `updateProgressNotice`).
     var progressNotice: (message: String, at: Date)?
 
@@ -100,6 +109,11 @@ final class HelperEngine: HelperRequestHandling {
                                        info: { environment.logger.info($0) },
                                        warn: { environment.logger.warn($0) },
                                        findLegacy: environment.legacyLimitMemory)
+        gaugeCheck = GaugeCheckManager(controller: environment.gaugeCheck,
+                                       memoryPath: persistence.paths.gaugeCheckMemoryPath,
+                                       dryRun: environment.dryRun,
+                                       info: { environment.logger.info($0) },
+                                       warn: { environment.logger.warn($0) })
         self.config = config.validated()
         self.state = state
         lastSavedState = state
@@ -157,14 +171,17 @@ final class HelperEngine: HelperRequestHandling {
                         "charging key \(caps.chargingScheme.rawValue), adapter key \(caps.adapterScheme.rawValue), " +
                         "MagSafe LED \(caps.hasMagSafeLED ? "yes" : "no"), root \(caps.canWrite ? "yes" : "no")" +
                         (env.dryRun ? " [dry-run]" : ""))
-            if caps.limitsViaAdapter {
+            if caps.limitsViaAdapter, config.bypassActive {
+                logger.info("no charging-inhibit SMC key on this firmware: Bypass is on, so macOS's Charge Limit " +
+                            "holds the battery and the adapter stays on")
+            } else if caps.limitsViaAdapter {
                 logger.info("no charging-inhibit SMC key on this firmware: holding the limit with the adapter input " +
                             "(adapter mode: input off at the limit, back on a few percent lower)")
             } else if !caps.supportsChargeLimit {
                 logger.warn("no charging-control SMC key found: charge limiting is unavailable on this Mac")
             }
             if let tool = env.conflictingTool() {
-                logger.warn("\(tool)'s privileged helper is installed: two tools writing the same SMC keys will fight; " +
+                logger.warn("\(tool) is running: two tools writing the same SMC keys will fight; " +
                             "changes made by another tool are detected, corrected and reported")
             }
             prepareHistory(now: env.clock.now)
@@ -265,11 +282,15 @@ final class HelperEngine: HelperRequestHandling {
 
         let reclaimLED = trigger == .startup || trigger == .reapply || trigger == .reset
         let outcome = actuator.apply(decision, to: &state, force: force, now: now, reclaimLED: reclaimLED,
-                                     attributeExternalChanges: !sleepSafe)
+                                     attributeExternalChanges: !sleepSafe,
+                                     adapterSettled: adapterIsSettled(snapshot, now: now))
         updateError(.hardware, outcome.errorSummary)
         updateError(.conflict, actuator.conflictWarning(now: now))
         // A sleeping Mac is not supervised, and macOS keeps enforcing the limit it was given.
-        if !sleepSafe { updateMacOSLimit(now: now, capabilities: caps, reading: reading) }
+        if !sleepSafe {
+            updateMacOSLimit(now: now, capabilities: caps, reading: reading)
+            gaugeCheck.update(wanted: config.skipsMacOSFullCharges, now: now)
+        }
         updateProgressNotice(decision.events, now: now)
         updatePowerAssertion(for: decision)
         lowPower.update(config: config, reading: reading, policy: env.policy, state: &state, now: now)
@@ -287,6 +308,19 @@ final class HelperEngine: HelperRequestHandling {
         rebuildStatus(now: now)
     }
 
+    /// An adapter is connected and was neither plugged in nor out during the last `plugSettleTime`.
+    /// Called once per evaluation: it also tracks the plug state.
+    func adapterIsSettled(_ snapshot: BatterySnapshot, now: Date) -> Bool {
+        guard snapshot.hasBattery else { return true }
+        let connected = snapshot.adapterPhysicallyConnected
+        if let before = adapterWasConnected, before != connected { adapterChangedAt = now }
+        adapterWasConnected = connected
+        guard connected else { return false }
+        guard let changedAt = adapterChangedAt else { return true }
+        let elapsed = now.timeIntervalSince(changedAt)
+        return elapsed < 0 || elapsed >= Self.plugSettleTime
+    }
+
     /// Bypass: brings macOS's own Charge Limit in line with ChargeGuard's limit (and puts the
     /// user's own limit back when Bypass ends).
     private func updateMacOSLimit(now: Date, capabilities: HardwareCapabilities, reading: BatteryReading?) {
@@ -295,7 +329,8 @@ final class HelperEngine: HelperRequestHandling {
         // input (discharge, pause, heat protection); without one it drops its limit.
         let inputCut = state.appliedAdapterEnabled == false || reading?.adapterInputDisabled == true
         let chargerVisible = !inputCut && (reading?.pluggedIn ?? true)
-        macOSLimit.update(wanted: wanted, chargerVisible: chargerVisible, now: now)
+        macOSLimit.update(wanted: wanted, chargerVisible: chargerVisible,
+                          suspendedByMacOS: reading?.macOSChargingToFull == true, now: now)
         updateError(.macOSLimit, macOSLimit.problem)
     }
 
@@ -417,6 +452,7 @@ final class HelperEngine: HelperRequestHandling {
             reading: lastSnapshot.flatMap { $0.hasBattery ? $0.reading : nil },
             lastError: errors.summary,
             macOSLimit: macOSLimit.status,
+            fullChargeSkip: gaugeCheck.status,
             startedAt: startedAt,
             updatedAt: now)
     }

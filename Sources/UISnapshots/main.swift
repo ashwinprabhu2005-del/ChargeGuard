@@ -146,6 +146,43 @@ MainActor.assumeIsolated {
                    size: NSSize(width: 980, height: 1500), appearance: appearance,
                    to: outDir.appendingPathComponent(name + ".png"))
         }
+        if wanted("page-chargecontrol-skipfull-\(tag)") {
+            let model = AppModel.preview(mode: .limitReached, percent: 60, limit: 60)
+            model.setPreviewAdapterMode(bypass: true, limit: 60)
+            model.setPreviewFullChargeSkip(needsRestart: true)
+            render(PageView(page: .chargeControl, model: model).environment(\.colorScheme, appearance == .darkAqua ? .dark : .light),
+                   size: NSSize(width: 980, height: 1100), appearance: appearance,
+                   to: outDir.appendingPathComponent("page-chargecontrol-skipfull-\(tag).png"))
+        }
+        if wanted("page-chargecontrol-bypass-recalibrating-\(tag)") {
+            // macOS charging to full over the limit, with the settings Bypass leaves unused switched on.
+            let model = AppModel.preview(mode: .charging, percent: 71, limit: 55)
+            model.setPreviewAdapterMode(bypass: true, limit: 55)
+            model.config.heatProtection = true
+            model.config.automaticDischarge = true
+            model.helperStatus?.reading?.macOSChargingToFull = true
+            render(PageView(page: .chargeControl, model: model).environment(\.colorScheme, appearance == .darkAqua ? .dark : .light),
+                   size: NSSize(width: 980, height: 1500), appearance: appearance,
+                   to: outDir.appendingPathComponent("page-chargecontrol-bypass-recalibrating-\(tag).png"))
+        }
+        for (variant, mode, percent, message) in [
+            ("lowering", ControlMode.lowering, 91, "Lowering to 55% (now 91%) — macOS runs the Mac on battery until it gets there"),
+            ("weakadapter", ControlMode.weakAdapter, 52, "The 20 W adapter can't keep up right now — the battery is helping (52%)"),
+        ] {
+            let name = "page-dashboard-\(variant)-\(tag)"
+            guard wanted(name) else { continue }
+            let model = AppModel.preview(mode: mode, percent: percent, limit: 55)
+            model.setPreviewAdapterMode(bypass: true, limit: 55)
+            model.battery.isCharging = false
+            model.battery.batteryPowerW = -12
+            model.battery.systemPowerW = 30
+            model.battery.externalConnected = mode == .weakAdapter
+            model.battery.adapter = AdapterInfo(watts: mode == .weakAdapter ? 20 : 65)
+            model.helperStatus?.statusMessage = message
+            render(PageView(page: .dashboard, model: model).environment(\.colorScheme, appearance == .darkAqua ? .dark : .light),
+                   size: NSSize(width: 980, height: 760), appearance: appearance,
+                   to: outDir.appendingPathComponent(name + ".png"))
+        }
         if wanted("sheet-schedule-\(tag)") {
             let entry = ScheduleEntry(weekdays: [2, 3, 4, 5, 6], hour: 7, minute: 30, action: .setLimit, value: 90,
                                       name: "Before work")
@@ -193,6 +230,64 @@ MainActor.assumeIsolated {
                 m.prefs.popoverShowAdapter = true
                 return m
             }()),
+            ("bypass-note", {
+                // Bypass holds the battery at the limit: the note says macOS may still draw a bolt.
+                let m = AppModel.preview(mode: .limitReached, percent: 55, limit: 55)
+                m.setPreviewAdapterMode(bypass: true, limit: 55)
+                m.battery.isCharging = false
+                m.battery.batteryPowerW = 0
+                m.helperStatus?.statusMessage = "Limit 55% reached — battery resting, the Mac runs on adapter power"
+                return m
+            }()),
+            ("weak-adapter", {
+                // A 20 W adapter with a 38 W load: the battery helps.
+                let m = AppModel.preview(mode: .limitReached, percent: 55, limit: 55)
+                m.setPreviewAdapterMode(bypass: true, limit: 55)
+                m.battery.isCharging = false
+                m.battery.batteryPowerW = -18
+                m.battery.systemPowerW = 38
+                m.battery.adapter = AdapterInfo(watts: 20, name: "20W USB-C Power Adapter")
+                m.helperStatus?.statusMessage = "Limit 55% reached — battery resting, the Mac runs on adapter power"
+                return m
+            }()),
+            ("lasting-weak-adapter", {
+                // The helper's status once a charger has fallen short for two minutes.
+                let m = AppModel.preview(mode: .weakAdapter, percent: 52, limit: 55)
+                m.setPreviewAdapterMode(bypass: true, limit: 55)
+                m.battery.isCharging = false
+                m.battery.batteryPowerW = -14
+                m.battery.systemPowerW = 31
+                m.battery.adapter = AdapterInfo(watts: 20, name: "20W USB-C Power Adapter")
+                m.helperStatus?.statusMessage = "The 20 W adapter can't keep up right now — the battery is helping (52%)"
+                return m
+            }()),
+            ("lowering", {
+                // macOS brings the battery down to the limit after charging to full (65 W third-party charger).
+                let m = AppModel.preview(mode: .lowering, percent: 91, limit: 55)
+                m.setPreviewAdapterMode(bypass: true, limit: 55)
+                m.battery.isCharging = false
+                m.battery.externalConnected = false
+                m.battery.batteryPowerW = -7
+                m.battery.systemPowerW = 7
+                m.battery.adapter = AdapterInfo(watts: 65)
+                m.helperStatus?.statusMessage = "Lowering to 55% (now 91%) — macOS runs the Mac on battery until it gets there"
+                return m
+            }()),
+            ("resting", {
+                // Bypass: macOS isn't charging the battery a little under the limit.
+                let m = AppModel.preview(mode: .resting, percent: 58, limit: 60)
+                m.helperStatus?.statusMessage = "Resting at 58% — macOS isn't topping it up to 60%, the Mac runs on adapter power"
+                return m
+            }()),
+            ("recalibrating", {
+                // macOS charges to full over the Bypass limit to recalibrate the battery.
+                let m = AppModel.preview(mode: .charging, percent: 71, limit: 55)
+                m.setPreviewAdapterMode(bypass: true, limit: 55)
+                m.battery.adapter = AdapterInfo(watts: 65)
+                m.helperStatus?.reading?.macOSChargingToFull = true
+                m.helperStatus?.statusMessage = "macOS is charging to 100% to recalibrate the battery — 55% applies again afterwards"
+                return m
+            }()),
             ("systemlimit", {
                 // macOS 26.4+ Charge Limit below 100% (System Settings › Battery).
                 let m = AppModel.preview(mode: .limitReached, percent: 80, limit: 80)
@@ -212,6 +307,9 @@ MainActor.assumeIsolated {
     let iconVariants: [(String, AppModel)] = [
         ("charging", AppModel.preview(mode: .charging, percent: 62)),
         ("limit", AppModel.preview(mode: .limitReached, percent: 80)),
+        ("resting", AppModel.preview(mode: .resting, percent: 58, limit: 60)),
+        ("lowering", AppModel.preview(mode: .lowering, percent: 91, limit: 55)),
+        ("weak", AppModel.preview(mode: .weakAdapter, percent: 52, limit: 55)),
         ("discharging", AppModel.preview(mode: .discharging, percent: 91)),
         ("battery", AppModel.preview(mode: .onBattery, percent: 23, plugged: false)),
         ("heat", AppModel.preview(mode: .heatProtection, percent: 70)),

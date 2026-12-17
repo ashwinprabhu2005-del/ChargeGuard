@@ -34,7 +34,8 @@ struct SettingsConflictCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
-                PillButton("Re-apply Now", symbol: "arrow.clockwise") { model.perform(.reapply) }
+                PillButton(model.reapplyConfirmedAt == nil ? "Re-apply Now" : "Re-applied",
+                           symbol: model.reapplyConfirmedAt == nil ? "arrow.clockwise" : "checkmark") { model.perform(.reapply) }
                     .disabled(!model.isHelperReady)
                     .help("Write ChargeGuard’s charging settings to the hardware again (no password needed).")
             }

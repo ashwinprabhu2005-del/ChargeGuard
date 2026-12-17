@@ -13,6 +13,8 @@ enum BatteryRenderer {
         }
         guard s.externalConnected else { return "On battery" }
         if s.isCharging { return "Plugged in, charging" }
+        // macOS bringing the battery down to its limit, or a charger that can't keep up.
+        if s.batteryPowerW <= -1 { return "Plugged in, using the battery" }
         if s.fullyCharged { return "Plugged in, fully charged" }
         return "Plugged in, not charging"
     }
