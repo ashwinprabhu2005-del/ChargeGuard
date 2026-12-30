@@ -55,12 +55,12 @@ public struct PopoverSettingsPage: View {
                           isOn: $model.prefs.popoverShowBatteryDetails)
                 PBDivider()
                 ToggleRow("Temperature", symbol: "thermometer.medium",
-                          subtitle: model.prefs.popoverShowBatteryDetails ? "Shown in the battery details row."
-                                                                         : "Part of Battery Details — turn that on first.",
+                          subtitle: "Battery temperature with a bar up to your heat limit.",
                           isOn: $model.prefs.popoverShowTemperature)
-                    .disabled(!model.prefs.popoverShowBatteryDetails)
-                    .opacity(model.prefs.popoverShowBatteryDetails ? 1 : 0.5)
-                    .padding(.leading, 18)
+                PBDivider()
+                ToggleRow("Apps Using Power", symbol: "cpu",
+                          subtitle: "The busiest apps by CPU, GPU or both — switch in the popover.",
+                          isOn: $model.prefs.popoverShowApps)
             }
 
             SectionHeader("Extras", symbol: "sparkles")
@@ -70,7 +70,7 @@ public struct PopoverSettingsPage: View {
                           isOn: $model.prefs.popoverShowHealth)
                 PBDivider()
                 ToggleRow("Power Adapter", symbol: "powerplug",
-                          subtitle: "A row with the adapter's name, rating and current draw. When off, the battery details show a compact wattage instead.",
+                          subtitle: "The adapter's name with live watts, amps and volts. When off, the battery details show a compact wattage instead.",
                           isOn: $model.prefs.popoverShowAdapter)
                 PBDivider()
                 ToggleRow("Sailing & Heat Toggles", symbol: "sailboat",
@@ -99,6 +99,8 @@ public struct PopoverSettingsPage: View {
             && p.popoverShowHealth == d.popoverShowHealth
             && p.popoverShowTemperature == d.popoverShowTemperature
             && p.popoverShowAdapter == d.popoverShowAdapter
+            && p.popoverShowApps == d.popoverShowApps
+            && p.popoverAppColumns == d.popoverAppColumns
             && p.popoverShowPresets == d.popoverShowPresets
             && p.popoverShowSailingHeatToggles == d.popoverShowSailingHeatToggles
             && p.limitPresets == d.limitPresets
@@ -115,6 +117,8 @@ public struct PopoverSettingsPage: View {
         p.popoverShowHealth = d.popoverShowHealth
         p.popoverShowTemperature = d.popoverShowTemperature
         p.popoverShowAdapter = d.popoverShowAdapter
+        p.popoverShowApps = d.popoverShowApps
+        p.popoverAppColumns = d.popoverAppColumns
         p.popoverShowPresets = d.popoverShowPresets
         p.popoverShowSailingHeatToggles = d.popoverShowSailingHeatToggles
         p.limitPresets = d.limitPresets
@@ -150,5 +154,7 @@ struct PopoverSettingsPreview: View {
                 PBNote(text: "Updates instantly as you change the settings.", symbol: "sparkles")
             }
         }
+        .onAppear { model.setPopoverPreviewVisible(true) }
+        .onDisappear { model.setPopoverPreviewVisible(false) }
     }
 }

@@ -6,6 +6,7 @@ import ChargeGuardUI
 // Renders every page / the popover / menu bar icons offscreen to PNG files using preview
 // models (no helper, no I/O). Usage: ui-snapshots <output-dir> [filter-substring]
 //        ui-snapshots --selftest   (runs the app-side logic checks; exit 1 on failure)
+//        ui-snapshots --live-bench [seconds]   (CPU cost of the open popover)
 //        ui-snapshots --sync-e2e <chargeguard-helper>   (see SyncE2E.swift)
 //
 // Output: <dir>/page-<name>-<dark|light>.png, popover-<variant>-<appearance>.png,
@@ -74,6 +75,10 @@ MainActor.assumeIsolated {
     app.setActivationPolicy(.prohibited)
 
     let args = CommandLine.arguments
+    if CommandLine.arguments.dropFirst().first == "--live-bench" {
+        LiveBenchmark.run(seconds: CommandLine.arguments.dropFirst(2).first.flatMap(Double.init) ?? 10)
+        exit(0)
+    }
     if args.count > 1 && args[1] == "--selftest" {
         let failures = UISelfTest.run()
         for f in failures { print("FAIL \(f)") }
@@ -298,7 +303,7 @@ MainActor.assumeIsolated {
         for (variant, model) in popoverVariants {
             let name = "popover-\(variant)-\(tag)"
             guard wanted(name) else { continue }
-            render(PopoverView(model: model), size: NSSize(width: 460, height: 560), appearance: appearance,
+            render(PopoverView(model: model), size: NSSize(width: 460, height: 760), appearance: appearance,
                    to: outDir.appendingPathComponent(name + ".png"))
         }
     }

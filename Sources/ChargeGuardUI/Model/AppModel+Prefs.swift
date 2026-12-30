@@ -17,6 +17,9 @@ extension AppModel {
     }
 
     func prefsDidChange(from old: AppPreferences) {
+        if prefs.popoverAppColumns != old.popoverAppColumns || prefs.popoverShowApps != old.popoverShowApps {
+            restartLiveSampling()
+        }
         guard !isPreview else { return }
         let rt = runtime
         guard !rt.loadingPrefs else { return }

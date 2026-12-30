@@ -63,7 +63,7 @@ struct DashboardHelperCard: View {
                     row("MagSafe LED") { Text(DashboardFormat.ledName(s.led)) }
                 }
                 row("Sleep") { Text(s.sleepPrevented ? "Kept awake by ChargeGuard" : "Normal") }
-                row("Updated") { Text("\(s.updatedAt, style: .relative) ago") }
+                row("Updated") { Text(s.updatedAt.formatted(date: .omitted, time: .standard)) }
             }
             .font(.callout)
             if let limit = model.systemChargeLimitBelowFull {

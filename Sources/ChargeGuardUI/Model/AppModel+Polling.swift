@@ -11,6 +11,7 @@ enum AppSurface {
 // Refresh scheduling.
 //
 //  - popover or main window visible  → every 5 s (power-source events still update instantly)
+//    (the popover's electrical values and app list are sampled every second: AppModel+Live)
 //  - otherwise, background updates on → every `prefs.refreshIntervalSeconds`
 //  - otherwise                        → every 60 s (keeps the menu bar icon roughly current)
 //
@@ -36,6 +37,7 @@ extension AppModel {
         case .window: rt.windowVisible = visible
         }
         reschedulePolling()
+        updateLiveSampling()
         // Coming into view: show fresh numbers immediately rather than after one interval.
         if visible && !wasVisible { requestRefreshSoon() }
     }

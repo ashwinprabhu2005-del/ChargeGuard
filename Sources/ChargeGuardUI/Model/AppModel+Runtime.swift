@@ -32,6 +32,10 @@ final class AppModelRuntime {
     var pollInterval: TimeInterval = 0
     var popoverVisible = false
     var windowVisible = false
+    /// The popover settings page (with its live preview) is showing.
+    var popoverPreviewVisible = false
+    /// The one-second sampling loop; exists only while its numbers are on screen.
+    var liveTask: Task<Void, Never>?
     var refreshInFlight = false
     var refreshQueued = false
     /// Priority for the queued rerun: user-visible if any coalesced request was.

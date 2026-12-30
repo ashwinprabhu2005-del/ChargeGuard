@@ -108,7 +108,7 @@ struct ChargeControlCalibrationCard: View {
                     Text(message)
                     Text("·")
                 }
-                Text("started \(cal.startedAt, style: .relative) ago")
+                Text("started \(cal.startedAt.formatted(date: .abbreviated, time: .shortened))")
             }
             .font(.caption)
             .foregroundStyle(.secondary)

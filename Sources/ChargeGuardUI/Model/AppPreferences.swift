@@ -52,6 +52,21 @@ public enum EnergyThreshold: String, Codable, CaseIterable, Identifiable, Sendab
     }
 }
 
+/// Which columns the popover's app list shows (and measures).
+public enum AppUsageColumns: String, Codable, CaseIterable, Identifiable, Sendable {
+    case cpu, gpu, both
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .cpu: return "CPU"
+        case .gpu: return "GPU"
+        case .both: return "Both"
+        }
+    }
+    public var showsCPU: Bool { self != .gpu }
+    public var showsGPU: Bool { self != .cpu }
+}
+
 public struct AppPreferences: Codable, Equatable, Sendable {
     // MARK: Menu bar
     public var menuBarStyle: MenuBarIconStyle = .batteryWithPercent
@@ -70,6 +85,8 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     public var popoverShowBatteryDetails: Bool = true    // % / time remaining / power
     public var popoverShowHealth: Bool = false
     public var popoverShowTemperature: Bool = true
+    public var popoverShowApps: Bool = true              // busiest apps
+    public var popoverAppColumns: AppUsageColumns = .both
     public var popoverShowAdapter: Bool = false
     public var popoverShowPresets: Bool = true
     public var popoverShowSailingHeatToggles: Bool = false
@@ -110,7 +127,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         case menuBarStyle, menuBarShowStatusGlyph, menuBarShowPower, menuBarShowTemperature, menuBarShowTimeRemaining
         case menuBarColorful, menuBarUseHardwarePercent
         case popoverShowSlider, popoverShowDischargeButton, popoverShowTopUpButton, popoverShowStatusLine
-        case popoverShowBatteryDetails, popoverShowHealth, popoverShowTemperature, popoverShowAdapter
+        case popoverShowBatteryDetails, popoverShowHealth, popoverShowTemperature, popoverShowAdapter, popoverShowApps, popoverAppColumns
         case popoverShowPresets, popoverShowSailingHeatToggles, limitPresets
         case showDockIcon, reduceTransparency, appearance, showHardwarePercentage, launchAtLogin
         case notifyLimitReached, notifyHeatProtection, notifyCalibration, notifyTopUpFinished
@@ -138,6 +155,8 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         popoverShowHealth = v(.popoverShowHealth, d.popoverShowHealth)
         popoverShowTemperature = v(.popoverShowTemperature, d.popoverShowTemperature)
         popoverShowAdapter = v(.popoverShowAdapter, d.popoverShowAdapter)
+        popoverShowApps = v(.popoverShowApps, d.popoverShowApps)
+        popoverAppColumns = v(.popoverAppColumns, d.popoverAppColumns)
         popoverShowPresets = v(.popoverShowPresets, d.popoverShowPresets)
         popoverShowSailingHeatToggles = v(.popoverShowSailingHeatToggles, d.popoverShowSailingHeatToggles)
         limitPresets = v(.limitPresets, d.limitPresets)

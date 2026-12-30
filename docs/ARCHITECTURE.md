@@ -460,9 +460,27 @@ the Mac keeps running on the adapter, so the battery rests.
 - PopoverView: like a compact control center: "Limit: 80%" pill, Discharge (−) and Top Up (+)
   pill buttons (active state highlighted while running), dashboard button (opens main window),
   limit slider 20…100 (step 1, commits on release), preset chips, status line (mode colour dot +
-  message), battery details row (percent, time remaining, power W, temperature, adapter W),
-  optional health/adapter rows, optional sailing/heat toggles; banners for helper missing or
-  AlDente conflict. All rows controlled by AppPreferences popover* flags.
+  message), battery details row (percent, time remaining, power W), temperature row, optional
+  health row and adapter section (watts, amps, volts), busiest apps, optional sailing/heat
+  toggles; banners for helper missing or AlDente conflict. All rows controlled by
+  AppPreferences popover* flags.
+- Live values (1.4.1, `AppModel+Live`): AppleSmartBattery's registry only changes about every
+  60 s (watch its `UpdateTime`), so polling it faster shows nothing new. While the popover is
+  open the app reads the SMC sensors every second (`LivePower`) and every 2 s compares the CPU
+  and GPU time each process has used (`AppUsageSampler`; CPU, GPU or both, only what is shown).
+  CPU: the user's own processes through `proc_pid_rusage`, and only the PIDs the kernel refuses
+  through `ps`, which is setuid (`ProcessCPUTimes`). GPU: `AppUsage` of the accelerator's user
+  clients in the I/O registry (`ProcessGPUTimes`). The loop is cancelled when the popover
+  closes. The helper is not involved and still decides from `BatteryReader.snapshot()`.
+- Keeping it cheap: changes below the shown precision are not published, and the numbers that
+  change every second are painted by `LivePaintedView`s that follow the model themselves
+  (`LivePainting.swift`): a changed SwiftUI `Text` re-measures the popover and is redrawn
+  through Metal. Two traps found on the way: a model value read inside `updateNSView` makes
+  SwiftUI follow it after all, and a bitmap not in the display's colour space is rendered a
+  second time by Core Animation. Nothing uses `Text(_, style: .relative)` (it redraws its window
+  every second). Measure with `ui-snapshots --live-bench` in a release build and compare
+  instructions, not CPU percent, which varies with core and clock: 54 M/s for the first
+  version (CPU list only), 13 M/s now with CPU and GPU, 9 M/s with CPU only (M5).
 - Main window (≈ 900×680, min 760×560): NavigationSplitView; sidebar like: Dashboard; section
   "Battery Care": Charge Control, Sleep Behavior, Energy Use; "Automations": Schedule,
   Shortcuts; "Appearance": Popover, Menubar, Other. Sidebar bottom bar: power button (master

@@ -3,7 +3,7 @@ import Foundation
 /// Global constants shared by the app, the root helper daemon and the CLI.
 public enum CGConstants {
     public static let appName = "ChargeGuard"
-    public static let appVersion = "1.4.0"
+    public static let appVersion = "1.4.1"
     public static let appBundleID = "com.chargeguard.app"
     public static let helperLabel = "com.chargeguard.helper"
     public static let cliBundleID = "com.chargeguard.cli"

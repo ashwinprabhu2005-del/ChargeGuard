@@ -117,6 +117,13 @@ public final class AppModel {
     var notificationAuthorization: NotificationAuthorization = .unknown
     /// Daily battery-health log written by the helper (health.csv), oldest first.
     var healthHistory: [HealthLogEntry] = []
+    /// Sensor readings and busiest apps, sampled while the popover is open (AppModel+Live).
+    var live: LivePower?
+    /// Parts of `live` that change rarely, kept apart so that views showing only these are not
+    /// re-evaluated with every reading.
+    var liveTemperature: Double?
+    var liveFlow: BatteryFlow?
+    var appUsage: [AppUsage] = []
 
     // MARK: UI state
     public var selectedPage: SidebarPage = .dashboard
@@ -161,6 +168,13 @@ public final class AppModel {
             EnergyApp(pid: 101, name: "Xcode", energyImpact: 48.2, bundlePath: "/Applications/Xcode.app"),
             EnergyApp(pid: 102, name: "Safari", energyImpact: 21.7, bundlePath: "/Applications/Safari.app"),
             EnergyApp(pid: 103, name: "Music", energyImpact: 12.4, bundlePath: "/System/Applications/Music.app"),
+        ]
+        m.appUsage = [
+            AppUsage(id: "WindowServer", name: "WindowServer", cpuPercent: 21.9, gpuPercent: 9.4, bundlePath: nil),
+            AppUsage(id: "Safari", name: "Safari", cpuPercent: 12.4, gpuPercent: 3.1, bundlePath: "/Applications/Safari.app"),
+            AppUsage(id: "Xcode", name: "Xcode", cpuPercent: 7.1, bundlePath: "/Applications/Xcode.app"),
+            AppUsage(id: "Music", name: "Music", cpuPercent: 2.8, bundlePath: "/System/Applications/Music.app"),
+            AppUsage(id: "bluetoothd", name: "bluetoothd", cpuPercent: 0.5, bundlePath: nil),
         ]
         m.config.schedules = [
             ScheduleEntry(weekdays: [2, 3, 4, 5, 6], hour: 7, minute: 30, action: .topUp, value: 0, name: "Before work"),

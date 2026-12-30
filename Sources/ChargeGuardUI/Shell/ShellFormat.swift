@@ -21,6 +21,24 @@ enum ShellFormat {
         return w >= 10 ? String(format: "%.0f W", w) : String(format: "%.1f W", w)
     }
 
+    /// "0.44 W / 65 W": drawn now, out of what the adapter can supply.
+    static func adapterPower(_ w: Double?, rated: Int?) -> String {
+        let now = w.flatMap { $0.isFinite ? String(format: "%.2f W", $0) : nil } ?? "—"
+        return rated.map { "\(now) / \($0) W" } ?? now
+    }
+
+    /// "21 mA" below one amp, "2.05 A" above.
+    static func current(_ a: Double?) -> String {
+        guard let a, a.isFinite else { return "—" }
+        let milliamps = (a * 1000).rounded()
+        return abs(milliamps) < 1000 ? String(format: "%.0f mA", milliamps) : String(format: "%.2f A", a)
+    }
+
+    static func voltage(_ v: Double?) -> String {
+        guard let v, v.isFinite else { return "—" }
+        return String(format: "%.2f V", v)
+    }
+
     static func temperature(_ c: Double, decimals: Int = 1) -> String {
         guard c.isFinite, c > -50 else { return "—" }
         return String(format: "%.\(decimals)f °C", c)

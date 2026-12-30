@@ -24,9 +24,8 @@ public struct PopoverView: View {
             if prefs.popoverShowSlider { limitSlider }
             if prefs.popoverShowPresets && !presets.isEmpty { presetChips }
             if prefs.popoverShowStatusLine { statusLine }
-            if prefs.popoverShowBatteryDetails || prefs.popoverShowHealth || prefs.popoverShowAdapter {
-                detailsCard
-            }
+            if showsDetails { detailsCard }
+            if prefs.popoverShowApps { PopoverAppUsageCard(model: model) }
             if prefs.popoverShowSailingHeatToggles { quickToggles }
             footer
         }
@@ -198,21 +197,29 @@ public struct PopoverView: View {
 
     // MARK: Details
 
+    private var showsDetails: Bool {
+        prefs.popoverShowBatteryDetails || prefs.popoverShowHealth
+            || prefs.popoverShowTemperature || prefs.popoverShowAdapter
+    }
+
     private var detailsCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        PopoverCard {
             if prefs.popoverShowBatteryDetails { metricsRow }
             if prefs.popoverShowHealth {
                 if prefs.popoverShowBatteryDetails { Divider().opacity(0.6) }
                 healthRow
             }
-            if prefs.popoverShowAdapter {
+            if prefs.popoverShowTemperature {
                 if prefs.popoverShowBatteryDetails || prefs.popoverShowHealth { Divider().opacity(0.6) }
-                adapterRow
+                PopoverLiveTemperature(model: model)
+            }
+            if prefs.popoverShowAdapter {
+                if prefs.popoverShowBatteryDetails || prefs.popoverShowHealth || prefs.popoverShowTemperature {
+                    Divider().opacity(0.6)
+                }
+                adapterSection
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.07)))
     }
 
     private var metricsRow: some View {
@@ -222,17 +229,10 @@ public struct PopoverView: View {
                           tint: CGTheme.color(for: model.mode))
             PopoverMetric(symbol: "clock", value: ShellFormat.remainingMinutes(model).map(ShellFormat.compactDuration) ?? "—",
                           caption: ShellFormat.timeCaption(model))
-            PopoverMetric(symbol: battery.batteryPowerW >= 0 ? "arrow.down.to.line" : "arrow.up.to.line",
-                          value: ShellFormat.signedWatts(battery.batteryPowerW),
-                          caption: battery.batteryPowerW >= 0.05 ? "Charging" : (battery.batteryPowerW <= -0.05 ? "Draining" : "Idle"))
-            if prefs.popoverShowTemperature {
-                PopoverMetric(symbol: "thermometer.medium", value: ShellFormat.temperature(battery.temperatureC),
-                              caption: "Temp", tint: battery.temperatureC >= model.config.maxTemperatureC ? .red : .secondary)
-            }
+            PopoverLiveBatteryPower(model: model)
             // The compact adapter figure only when the dedicated Power Adapter row is off.
             if !prefs.popoverShowAdapter && (battery.externalConnected || battery.adapterPhysicallyConnected) {
-                PopoverMetric(symbol: "powerplug", value: battery.adapterPowerInW.map(ShellFormat.watts) ?? "—",
-                              caption: "Adapter")
+                PopoverLiveAdapterMetric(model: model)
             }
         }
     }
@@ -252,6 +252,7 @@ public struct PopoverView: View {
             Image(systemName: "heart.text.square")
                 .foregroundStyle(.pink)
                 .font(.system(size: 13, weight: .semibold))
+                .frame(width: 16)
             Text("Health").font(.system(size: 12.5, weight: .semibold))
             Spacer()
             Text(healthSummary)
@@ -272,38 +273,30 @@ public struct PopoverView: View {
         return parts.joined(separator: " · ")
     }
 
-    private var adapterRow: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "powerplug.fill")
-                .foregroundStyle(battery.externalConnected ? Color.green : Color.secondary)
-                .font(.system(size: 12, weight: .semibold))
-            Text(adapterTitle)
-                .font(.system(size: 12.5, weight: .semibold))
-                .lineLimit(1)
-            Spacer()
-            Text(adapterDetail)
-                .font(.system(size: 12))
-                .lineLimit(1)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
+    private var adapterConnected: Bool { battery.externalConnected || battery.adapterPhysicallyConnected }
+
+    private var adapterSection: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Image(systemName: "powerplug.fill")
+                    .foregroundStyle(battery.externalConnected ? Color.green : Color.secondary)
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 16)
+                Text(adapterTitle)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .lineLimit(1)
+            }
+            if adapterConnected {
+                PopoverLiveAdapterValues(model: model)
+            }
         }
     }
 
     private var adapterTitle: String {
-        guard battery.externalConnected || battery.adapterPhysicallyConnected else { return "No adapter connected" }
+        guard adapterConnected else { return "No adapter connected" }
         if let name = battery.adapter?.name, !name.isEmpty { return name }
         if let w = battery.adapter?.watts { return "\(w) W adapter" }
         return "Power adapter"
-    }
-
-    private var adapterDetail: String {
-        guard let a = battery.adapter, battery.externalConnected || battery.adapterPhysicallyConnected else { return "" }
-        var parts: [String] = []
-        if let w = battery.adapterPowerInW, w.isFinite, w > 0 { parts.append("using " + ShellFormat.watts(w)) }
-        if let v = a.voltageV { parts.append(String(format: "%.0f V", v)) }
-        if let c = a.currentA { parts.append(String(format: "%.1f A", c)) }
-        if parts.isEmpty, let w = a.watts { parts.append("\(w) W") }
-        return parts.joined(separator: " · ")
     }
 
     // MARK: Quick toggles

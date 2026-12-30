@@ -152,6 +152,7 @@ struct PopoverMetric: View {
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
+                    .frame(height: 16)
             }
             Text(caption)
                 .font(.system(size: 10.5))
@@ -159,6 +160,7 @@ struct PopoverMetric: View {
                 .lineLimit(1)
                 .padding(.leading, 17)
         }
+        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
